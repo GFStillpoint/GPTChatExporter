@@ -59,7 +59,7 @@ final class ExportState: ObservableObject {
     }
     func importCurrent(_ session: BrowserSession) {
         guard !busy else { return }
-        clear(); busy = true; notice = nil
+        clear(); busy = true; notice = nil; progress = 0
         task = Task {
             defer { busy = false }
             do {
@@ -87,19 +87,20 @@ final class ExportState: ObservableObject {
             do {
                 let resolver: AttachmentResolver?
                 if let source {
-                    resolver = { name, destination in try ArchiveAttachmentResolver.extract(filename: name, from: source, to: destination) }
+                    resolver = { attachment, destination in try ArchiveAttachmentResolver.extract(attachment: attachment, from: source, to: destination) }
                 } else { resolver = nil }
-                let worker = Task.detached(priority: .userInitiated) { [weak self] in
-                    try Exporter.make(conversations: values, options: opts, resolver: resolver) { done, total in
-                        Task { @MainActor [weak self] in self?.progress = Double(done) / Double(max(total, 1)) }
-                    }
+                let reportProgress: @Sendable (Int, Int) -> Void = { [weak self] done, total in
+                    Task { @MainActor in self?.progress = Double(done) / Double(max(total, 1)) }
+                }
+                let worker = Task.detached(priority: .userInitiated) {
+                    try Exporter.make(conversations: values, options: opts, resolver: resolver, progress: reportProgress)
                 }
                 let result = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
                 if Task.isCancelled {
                     try? FileManager.default.removeItem(at: result.url.deletingLastPathComponent())
                     throw CancellationError()
                 }
-                artifact = result
+                artifact = result; progress = 1
                 DebugJournal.shared.record(.exportCompleted, count: result.messageCount)
             } catch is CancellationError { notice = "Cancelled"; DebugJournal.shared.record(.cancelled) }
             catch { notice = "Export failed: " + Self.message(error); DebugJournal.shared.record(.failed, failure: error as? ExportFailure) }

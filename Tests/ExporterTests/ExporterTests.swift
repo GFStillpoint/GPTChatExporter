@@ -52,4 +52,43 @@ final class ExporterTests: XCTestCase {
         let result = try ConversationParser.parse(Data(contentsOf: output.url))
         XCTAssertEqual(result.conversations[0].messages.count, 10000)
     }
+
+    func testBatchZIPRoundTrip() async throws {
+        let a = Conversation(id: "a", title: "Same title", messages: [Message(id: "m", role: "user", content: "One")])
+        let b = Conversation(id: "b", title: "Same title", messages: [Message(id: "m", role: "assistant", content: "Two")])
+        let output = try Exporter.make(conversations: [a, b], options: ExportOptions())
+        defer { try? FileManager.default.removeItem(at: output.url.deletingLastPathComponent()) }
+        XCTAssertEqual(output.url.pathExtension, "zip")
+        let result = try await LocalArchiveSource(url: output.url).load()
+        XCTAssertEqual(result.conversations.map(\.id), ["a", "b"])
+        XCTAssertEqual(result.conversations.map { $0.messages[0].content }, ["One", "Two"])
+    }
+
+    func testMergedJSONRoundTrip() throws {
+        let conversations = ["a", "b"].map { Conversation(id: $0, title: "Example", messages: [Message(id: "m", role: "user", content: $0)]) }
+        let output = try Exporter.make(conversations: conversations, options: ExportOptions(merge: true))
+        defer { try? FileManager.default.removeItem(at: output.url.deletingLastPathComponent()) }
+        XCTAssertEqual(output.url.pathExtension, "json")
+        XCTAssertEqual(try ConversationParser.parse(Data(contentsOf: output.url)).conversations.map(\.id), ["a", "b"])
+    }
+
+    func testAttachmentArchiveRoundTrip() async throws {
+        let a = Attachment(id: "same", filename: "sample.txt", category: .uploaded)
+        let b = Attachment(id: "same", filename: "other.txt", category: .uploaded)
+        let first = Conversation(id: "a", title: "First", messages: [Message(id: "m", role: "user", content: "A", attachments: [a])])
+        let second = Conversation(id: "b", title: "Second", messages: [Message(id: "m", role: "user", content: "B", attachments: [b])])
+        let output = try Exporter.make(conversations: [first, second], options: ExportOptions(categories: [.uploaded], merge: true)) { asset, destination in
+            try Data(asset.filename.utf8).write(to: destination)
+        }
+        defer { try? FileManager.default.removeItem(at: output.url.deletingLastPathComponent()) }
+        XCTAssertEqual(output.missingAttachments, 0)
+        let restored = try await LocalArchiveSource(url: output.url).load()
+        let attachments = restored.conversations.flatMap { $0.messages.flatMap(\.attachments) }
+        XCTAssertEqual(attachments.map(\.filename), ["sample.txt", "other.txt"])
+        for (index, attachment) in attachments.enumerated() {
+            let destination = output.url.deletingLastPathComponent().appendingPathComponent("verified-\(index)")
+            try ArchiveAttachmentResolver.extract(attachment: attachment, from: output.url, to: destination)
+            XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), attachment.filename)
+        }
+    }
 }

@@ -19,7 +19,7 @@ struct RootView: View {
             BrowserView(session: browser)
                 .safeAreaInset(edge: .bottom) {
                     HStack {
-                        Button { showImport = true } label: { Label("Import", systemImage: "folder") }
+                        Button { showImport = true } label: { Label("Import", systemImage: "folder") }.disabled(state.busy)
                         Spacer()
                         Button {
                             search = ""; showExport = true
@@ -88,7 +88,7 @@ struct RootView: View {
                 }
                 if let notice = state.notice { Section { Text(notice).font(.footnote) } }
                 if state.conversations.isEmpty && !state.busy {
-                    Section { Text("Import an official archive or compatible JSON first.").foregroundStyle(.secondary) }
+                    Section { Text(experimentalWeb ? "Open a conversation on the website, or import an official archive." : "Import an official archive, or enable authorized web export in Settings.").foregroundStyle(.secondary) }
                 }
                 if !state.conversations.isEmpty {
                     Section("Conversations") {
@@ -121,6 +121,8 @@ struct RootView: View {
                     Section("Export result") {
                         LabeledContent("Conversations", value: String(result.conversationCount))
                         LabeledContent("Messages", value: String(result.messageCount))
+                        LabeledContent("Skipped nodes", value: String(state.conversations.filter { state.selected.contains($0.id) }.reduce(0) { $0 + $1.omittedNodes }))
+                        if state.rejected > 0 { LabeledContent("Rejected conversations", value: String(state.rejected)) }
                         LabeledContent("Unavailable attachments", value: String(result.missingAttachments))
                         ShareLink(item: result.url) { Label("Save or share file", systemImage: "square.and.arrow.up") }
                     }

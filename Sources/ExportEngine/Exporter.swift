@@ -9,7 +9,7 @@ public struct ExportArtifact: Sendable {
     public let conversationCount: Int
 }
 
-public typealias AttachmentResolver = @Sendable (String, URL) throws -> Void
+public typealias AttachmentResolver = @Sendable (Attachment, URL) throws -> Void
 
 public enum Exporter {
     public static func make(conversations: [Conversation], options: ExportOptions,
@@ -28,22 +28,26 @@ public enum Exporter {
         encoder.keyEncodingStrategy = .convertToSnakeCase
         let base = safeName(conversations.count == 1 ? conversations[0].title : "Conversations")
         let zipRequired = !options.categories.isEmpty || (conversations.count > 1 && !options.merge)
-        var resolved = [String: Attachment](); var missing = 0
+        struct AttachmentKey: Hashable { let conversation: String; let attachment: String }
+        var resolved = [AttachmentKey: Attachment](); var missing = 0
         let attachmentsDir = payload.appendingPathComponent("attachments", isDirectory: true)
         if !options.categories.isEmpty {
             try FileManager.default.createDirectory(at: attachmentsDir, withIntermediateDirectories: true)
         }
-        let allAttachments = conversations.flatMap { $0.messages.flatMap(\.attachments) }
-        for (index, var attachment) in allAttachments.enumerated() {
+        let allAttachments = conversations.flatMap { c in c.messages.flatMap(\.attachments).map { (c.id, $0) } }
+        for (index, item) in allAttachments.enumerated() {
+            let (conversationID, original) = item
+            var attachment = original
+            let key = AttachmentKey(conversation: conversationID, attachment: attachment.id)
             try Task.checkCancellation()
-            if resolved[attachment.id] != nil { continue }
+            if resolved[key] != nil { continue }
             attachment.relativePath = nil; attachment.status = "not_requested"
             if options.categories.contains(attachment.category) {
                 let name = "\(index + 1)-" + safeName(attachment.filename)
                 let destination = attachmentsDir.appendingPathComponent(name)
                 do {
                     guard let resolver else { throw ExportFailure.attachmentUnavailable }
-                    try resolver(attachment.filename, destination)
+                    try resolver(original, destination)
                     attachment.relativePath = "attachments/" + name
                     attachment.status = "included"
                 } catch is CancellationError { throw CancellationError() }
@@ -52,19 +56,20 @@ public enum Exporter {
                     attachment.status = "unavailable"; missing += 1
                 }
             }
-            resolved[attachment.id] = attachment
+            resolved[key] = attachment
         }
         func document(_ values: [Conversation]) -> ExportDocument {
             let updated = values.map { value -> Conversation in
                 var c = value
                 c.messages = c.messages.map { m in
                     Message(id: m.id, role: m.role, timestamp: m.timestamp, content: m.content,
-                            references: m.references, attachments: m.attachments.compactMap { resolved[$0.id] })
+                            references: m.references, attachments: m.attachments.compactMap { resolved[AttachmentKey(conversation: value.id, attachment: $0.id)] })
                 }
                 return c
             }
-            let ids = Set(updated.flatMap { $0.messages.flatMap { $0.attachments.map(\.id) } })
-            return ExportDocument(conversations: updated, attachments: resolved.values.filter { ids.contains($0.id) }.sorted { $0.id < $1.id })
+            let keys = Set(updated.flatMap { c in c.messages.flatMap { $0.attachments.map { AttachmentKey(conversation: c.id, attachment: $0.id) } } })
+            let assets = keys.sorted { ($0.conversation, $0.attachment) < ($1.conversation, $1.attachment) }.compactMap { resolved[$0] }
+            return ExportDocument(conversations: updated, attachments: assets)
         }
         let groups = options.merge || conversations.count == 1 ? [conversations] : conversations.map { [$0] }
         for (index, group) in groups.enumerated() {
@@ -96,7 +101,12 @@ public enum Exporter {
     private static func safeName(_ name: String) -> String {
         let invalid = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:*?\"<>|"))
         let cleaned = name.components(separatedBy: invalid).joined(separator: "_").trimmingCharacters(in: .whitespacesAndNewlines)
-        let result = String(cleaned.prefix(100))
+        var result = ""
+        for character in cleaned {
+            let next = String(character)
+            guard result.utf8.count + next.utf8.count <= 160 else { break }
+            result += next
+        }
         return result.isEmpty || result == "." || result == ".." ? "Conversation" : result
     }
 }

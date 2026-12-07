@@ -1,6 +1,6 @@
 # Architecture
 
-Composition: SwiftUI RootView → ExportState (task orchestration) → ConversationCore (contracts / parser), ArchiveSource (read-only local inputs), ExportEngine (format/packaging). BrowserSession owns WebKit and is isolated from the core. No module except BrowserSession uses WebKit. Local archive resolution is injected as a closure; ExportEngine never accesses network. DebugJournal accepts a closed set of enum events, bounded integer counts/status, and elapsed seconds. It never accepts arbitrary strings or payloads.
+Composition: SwiftUI RootView → ExportState (task orchestration) → ConversationCore (contracts / parser), ArchiveSource (read-only local inputs), ExportEngine (format/packaging). BrowserSession owns WebKit and is isolated from the core. No module except BrowserSession uses WebKit. Local archive resolution is injected as a closure; ExportEngine never accesses network. DebugJournal accepts a closed set of enum events, bounded integer counts/status and enumerated failure codes, and elapsed seconds. It never accepts arbitrary strings or payloads.
 
 All input conversion funnels through ConversationParser; export uses one Exporter pipeline for single/multiple/merged selections. Source data are untrusted. No archive-controlled paths are extracted, and source size limits are explicit. Use official ZIP or JSON independently of browser sessions.
 

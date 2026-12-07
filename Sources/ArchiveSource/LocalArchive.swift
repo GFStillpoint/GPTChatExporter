@@ -15,7 +15,7 @@ public struct LocalArchiveSource: ConversationSource {
         let archive = try Archive(url: url, accessMode: .read)
         let entries = archive.filter {
             let name = ($0.path as NSString).lastPathComponent.lowercased()
-            return $0.type == .file && name.hasPrefix("conversations") && name.hasSuffix(".json")
+            return $0.type == .file && !$0.path.split(separator: "/").contains("attachments") && name.hasPrefix("conversations") && name.hasSuffix(".json")
         }.sorted { $0.path < $1.path }
         guard !entries.isEmpty else { throw ExportFailure.archiveMissing }
         var all = [Conversation](); var rejected = 0
@@ -36,11 +36,17 @@ public struct LocalArchiveSource: ConversationSource {
 }
 
 public enum ArchiveAttachmentResolver {
-    public static func extract(filename: String, from source: URL, to destination: URL) throws {
+    public static func extract(attachment: Attachment, from source: URL, to destination: URL) throws {
         guard source.pathExtension.lowercased() == "zip" else { throw ExportFailure.attachmentUnavailable }
         let archive = try Archive(url: source, accessMode: .read)
-        let safeName = (filename as NSString).lastPathComponent
-        let matches = archive.filter { $0.type == .file && ($0.path as NSString).lastPathComponent == safeName }
+        let safeName = (attachment.filename as NSString).lastPathComponent
+        let matches: [Entry]
+        if let path = attachment.relativePath, path.hasPrefix("attachments/"),
+           !path.split(separator: "/").contains(".."), !path.contains("\\") {
+            matches = archive.filter { $0.type == .file && $0.path == path }
+        } else {
+            matches = archive.filter { $0.type == .file && ($0.path as NSString).lastPathComponent == safeName }
+        }
         guard matches.count == 1, let entry = matches.first else { throw ExportFailure.attachmentUnavailable }
         // Extract to a generated path, never to the archive's supplied path.
         guard entry.uncompressedSize <= 500 * 1024 * 1024 else { throw ExportFailure.inputTooLarge }

@@ -1,6 +1,6 @@
 # GPTChatExporter
 
-Native, local-first iOS conversation export utility. Development preview; no signed binary is supplied.
+Native, local-first iOS conversation export utility. Development preview (0.1.0); no signed binary is supplied. Download the unsigned Debug IPA from the latest successful Actions run.
 
 ## Use
 - Open ChatGPT in the embedded WebKit browser. Authentication is managed by the website.
@@ -12,6 +12,6 @@ Native, local-first iOS conversation export utility. Development preview; no sig
 iOS 17+, Xcode, XcodeGen. Run `xcodegen generate` then build the GPTChatExporter scheme. `swift test` tests the platform-neutral packages. GitHub Actions builds an unsigned Debug IPA; it must be signed before device installation. The workflow also runs unit tests.
 
 ## Preview limitations
-Live login and endpoint compatibility require real-device testing; private endpoints are not public supported APIs. Official archive import is independent. Live export does not enumerate the account or fetch attachment bytes. For local archive attachments, only unambiguous filename matches are included; missing assets are explicitly recorded. The preview exports standard JSON and optional ZIP; raw JSON, project enumeration, resumable downloads, split files and advanced legacy formats are not implemented yet. A JSON export is not a complete account backup, and hidden reasoning/system messages are deliberately excluded.
+Live login and endpoint compatibility require real-device testing; private endpoints are not public supported APIs. Official archive import is independent. Live export does not enumerate the account or fetch attachment bytes. For local archive attachments, only exact exporter-relative paths or unambiguous filename matches are included; missing assets are explicitly recorded. The preview exports standard JSON and optional ZIP; raw JSON, project enumeration, resumable downloads, split files and advanced legacy formats are not implemented yet. A JSON export is not a complete account backup, and hidden reasoning/system messages are deliberately excluded.
 
 No analytics, backend, third-party model or persistent conversation library. User-selected iCloud storage is controlled by iOS. See Docs/Architecture.md and Docs/Privacy.md.
