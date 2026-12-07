@@ -27,7 +27,7 @@ final class ExportState: ObservableObject {
     }
     func importFile(_ url: URL) {
         guard !busy else { return }
-        busy = true; artifact = nil; notice = nil; progress = 0
+        clear(); busy = true; notice = nil; progress = 0
         DebugJournal.shared.record(.importStarted)
         task = Task {
             defer { busy = false }
@@ -59,7 +59,7 @@ final class ExportState: ObservableObject {
     }
     func importCurrent(_ session: BrowserSession) {
         guard !busy else { return }
-        busy = true; artifact = nil; notice = nil
+        clear(); busy = true; notice = nil
         task = Task {
             defer { busy = false }
             do {
@@ -79,6 +79,7 @@ final class ExportState: ObservableObject {
         let values = conversations.filter { selected.contains($0.id) }
         let opts = options; let source = sourceURL
         guard !values.isEmpty else { return }
+        if let artifact { try? FileManager.default.removeItem(at: artifact.url.deletingLastPathComponent()) }
         busy = true; notice = nil; progress = 0; artifact = nil
         DebugJournal.shared.record(.exportStarted, count: values.count)
         task = Task {
