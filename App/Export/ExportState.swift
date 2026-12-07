@@ -54,7 +54,7 @@ final class ExportState: ObservableObject {
                 localCopy = copy
                 set(result, source: copy); DebugJournal.shared.record(.importCompleted, count: result.conversations.count)
             } catch is CancellationError { notice = "Cancelled"; DebugJournal.shared.record(.cancelled) }
-            catch { notice = "Import failed: " + Self.message(error); DebugJournal.shared.record(.failed) }
+            catch { notice = "Import failed: " + Self.message(error); DebugJournal.shared.record(.failed, failure: error as? ExportFailure) }
         }
     }
     func importCurrent(_ session: BrowserSession) {
@@ -71,7 +71,7 @@ final class ExportState: ObservableObject {
                 localCopy = nil
                 set(result, source: nil)
             } catch is CancellationError { notice = "Cancelled"; DebugJournal.shared.record(.cancelled) }
-            catch { notice = "Web export unavailable: " + Self.message(error); DebugJournal.shared.record(.failed) }
+            catch { notice = "Web export unavailable: " + Self.message(error); DebugJournal.shared.record(.failed, failure: error as? ExportFailure) }
         }
     }
     func run() {
@@ -102,7 +102,7 @@ final class ExportState: ObservableObject {
                 artifact = result
                 DebugJournal.shared.record(.exportCompleted, count: result.messageCount)
             } catch is CancellationError { notice = "Cancelled"; DebugJournal.shared.record(.cancelled) }
-            catch { notice = "Export failed: " + Self.message(error); DebugJournal.shared.record(.failed) }
+            catch { notice = "Export failed: " + Self.message(error); DebugJournal.shared.record(.failed, failure: error as? ExportFailure) }
         }
     }
     func clear() {
