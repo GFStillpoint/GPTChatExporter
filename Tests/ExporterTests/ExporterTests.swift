@@ -77,9 +77,9 @@ final class ExporterTests: XCTestCase {
         let b = Attachment(id: "same", filename: "other.txt", category: .uploaded)
         let first = Conversation(id: "a", title: "First", messages: [Message(id: "m", role: "user", content: "A", attachments: [a])])
         let second = Conversation(id: "b", title: "Second", messages: [Message(id: "m", role: "user", content: "B", attachments: [b])])
-        let output = try Exporter.make(conversations: [first, second], options: ExportOptions(categories: [.uploaded], merge: true)) { asset, destination in
+        let output = try Exporter.make(conversations: [first, second], options: ExportOptions(categories: [.uploaded], merge: true), resolver: { asset, destination in
             try Data(asset.filename.utf8).write(to: destination)
-        }
+        })
         defer { try? FileManager.default.removeItem(at: output.url.deletingLastPathComponent()) }
         XCTAssertEqual(output.missingAttachments, 0)
         let restored = try await LocalArchiveSource(url: output.url).load()
