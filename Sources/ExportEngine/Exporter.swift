@@ -69,7 +69,7 @@ public enum Exporter {
         let groups = options.merge || conversations.count == 1 ? [conversations] : conversations.map { [$0] }
         for (index, group) in groups.enumerated() {
             try Task.checkCancellation()
-            let name = groups.count == 1 ? base : "\(index + 1)-" + safeName(group[0].title)
+            let name = zipRequired ? "conversations-\(index + 1)-" + safeName(group[0].title) : base
             let file = payload.appendingPathComponent(name + ".json")
             let data = try encoder.encode(document(group))
             try data.write(to: file, options: .atomic)
