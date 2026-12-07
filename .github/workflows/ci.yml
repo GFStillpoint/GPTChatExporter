@@ -17,6 +17,8 @@ jobs:
           xcodebuild -version
           swift --version
           brew install xcodegen
+      - name: Test web pagination adapter
+        run: node --test Tests/WebAdapter/pagination.test.cjs
       - name: Test packages
         run: swift test
       - name: Generate project

@@ -69,7 +69,7 @@ struct RootView: View {
                     Section("Experimental web source") {
                         Toggle("Enable authorized current-chat export", isOn: $experimentalWeb)
                             .onChange(of: experimentalWeb) { _, value in browser.configureCapture(value) }
-                        Text("After enabling, reopen or refresh the conversation. Only data already loaded by the website is available. Partial history is never exported as complete. Enable only with applicable authorization.")
+                        Text("After enabling, reopen or refresh the conversation. Export reads the current conversation and its preceding pages using the existing website session. Partial history is not exported as complete. Enable only with applicable authorization.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     Section("Privacy") {

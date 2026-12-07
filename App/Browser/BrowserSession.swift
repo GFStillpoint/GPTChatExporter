@@ -56,36 +56,59 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
         return nil
     }
-    // Only reads data already delivered by ordinary website navigation.
-    func loadCurrent() async throws -> Data {
+    func cancelCapture() {
+        view.evaluateJavaScript("window.__gptExporterCapture?.cancel()") { _, _ in }
+    }
+
+    func loadCurrent(onProgress: (Int, Int) -> Void = { _, _ in }) async throws -> Data {
         guard let id = currentID else { throw ExportFailure.noConversation }
         guard UserDefaults.standard.bool(forKey: "experimentalWeb") else { throw ExportFailure.notAuthorized }
         DebugJournal.shared.record(.webRequested)
-        // The page may still be decoding its normal response.
-        for attempt in 0..<20 {
-            try Task.checkCancellation()
-            guard currentID == id else { throw ExportFailure.noConversation }
-            let result = try await view.callAsyncJavaScript(
-                """
-                if (location.origin !== 'https://chatgpt.com') return {status: 403};
-                return window.__gptExporterCapture?.snapshot(id) || {status: 0};
-                """, arguments: ["id": id], in: nil, contentWorld: .page)
-            guard let object = result as? [String: Any], let status = object["status"] as? Int else { throw ExportFailure.invalidResponse }
-            if (status == 200 || status == 206), let text = object["text"] as? String, let data = text.data(using: .utf8) {
-                DebugJournal.shared.record(.webResponse, status: status, count: object["pages"] as? Int)
+        var started = false
+        let deadline = Date().addingTimeInterval(240)
+        var waiting = 0
+        do {
+            while Date() < deadline {
+                try Task.checkCancellation()
                 guard currentID == id else { throw ExportFailure.noConversation }
-                return data
-            }
-            if status == 401 || status == 403 || status == 404 || status == 413 || attempt == 19 {
-                DebugJournal.shared.record(.webResponse, status: status, count: object["pages"] as? Int)
-                if status == 206 { throw ExportFailure.partialConversation }
+                let result = try await view.callAsyncJavaScript(
+                    """
+                    if (location.origin !== 'https://chatgpt.com') return {status: 403};
+                    const capture = window.__gptExporterCapture;
+                    if (!capture) return {status: 0};
+                    return step ? await capture.step(id) : capture.start(id);
+                    """, arguments: ["id": id, "step": started], in: nil, contentWorld: .page)
+                try Task.checkCancellation()
+                guard let object = result as? [String: Any], let status = object["status"] as? Int else { throw ExportFailure.invalidResponse }
+                let pages = object["pages"] as? Int ?? 0
+                let count = object["count"] as? Int ?? 0
+                DebugJournal.shared.record(.webResponse, status: status, count: pages)
+                if status == 200, let text = object["text"] as? String, let data = text.data(using: .utf8) {
+                    guard currentID == id else { throw ExportFailure.noConversation }
+                    return data
+                }
+                if status == 206 && pages > 0 {
+                    started = true
+                    onProgress(pages, count)
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                    continue
+                }
+                if status == 0 && !started && waiting < 40 {
+                    waiting += 1
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                    continue
+                }
                 if status == 401 || status == 403 { throw ExportFailure.notAuthorized }
                 if status == 413 { throw ExportFailure.inputTooLarge }
+                if status == 206 || status == 422 { throw ExportFailure.partialConversation }
+                if status == 409 { throw ExportFailure.noConversation }
                 throw ExportFailure.captureUnavailable
             }
-            try await Task.sleep(nanoseconds: 250_000_000)
+            throw ExportFailure.partialConversation
+        } catch {
+            cancelCapture()
+            throw error
         }
-        throw ExportFailure.captureUnavailable
     }
 }
 

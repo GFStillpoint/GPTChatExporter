@@ -13,7 +13,6 @@
 "Interface language" = "Interface language";
 "Experimental web source" = "Experimental web source";
 "Enable authorized current-chat export" = "Enable authorized current-chat export";
-"After enabling, reopen or refresh the conversation. Only data already loaded by the website is available. Partial history is never exported as complete. Enable only with applicable authorization." = "After enabling, reopen or refresh the conversation. Only data already loaded by the website is available. Partial history is never exported as complete. Enable only with applicable authorization.";
 "Privacy" = "Privacy";
 "No analytics or developer server. Diagnostic exports never contain conversation text, titles, URLs or credentials." = "No analytics or developer server. Diagnostic exports never contain conversation text, titles, URLs or credentials.";
 "Done" = "Done";
@@ -57,7 +56,10 @@
 "archiveMissing" = "No conversations found in archive.";
 "ambiguousArchive" = "Ambiguous archive.";
 "attachmentUnavailable" = "Attachment unavailable.";
-"partialConversation" = "The website loaded only part of the history. Close this panel, scroll up in the same conversation, and retry. If completeness cannot be verified, import an official archive.";
 "captureUnavailable" = "No complete conversation response was captured. Refresh the conversation and retry, or export diagnostics.";
 
 "Preparing export…" = "Preparing export…";
+
+"After enabling, reopen or refresh the conversation. Export reads the current conversation and its preceding pages using the existing website session. Partial history is not exported as complete. Enable only with applicable authorization." = "After enabling, reopen or refresh the conversation. Export reads the current conversation and its preceding pages using the existing website session. Partial history is not exported as complete. Enable only with applicable authorization.";
+"Loaded %lld pages, %lld records" = "Loaded %lld pages, %lld records";
+"partialConversation" = "The complete history could not be verified. Retry or import the official archive.";

@@ -16,8 +16,9 @@ final class ExportState: ObservableObject {
     private var sourceURL: URL?
     private var task: Task<Void, Never>?
     private var localCopy: URL?
+    private weak var activeBrowser: BrowserSession?
 
-    func cancel() { task?.cancel() }
+    func cancel() { task?.cancel(); activeBrowser?.cancelCapture() }
     func set(_ result: SourceResult, source: URL?) {
         conversations = result.conversations
         selected = Set(conversations.map(\.id))
@@ -60,15 +61,19 @@ final class ExportState: ObservableObject {
     func importCurrent(_ session: BrowserSession) {
         guard !busy else { return }
         clear(); busy = true; notice = nil; progress = 0
+        activeBrowser = session
         task = Task {
-            defer { busy = false }
+            defer { busy = false; activeBrowser = nil }
             do {
-                let data = try await session.loadCurrent()
+                let data = try await session.loadCurrent { [weak self] pages, count in
+                    self?.notice = String(format: L10n.text("Loaded %lld pages, %lld records"), Int64(pages), Int64(count))
+                }
                 let worker = Task.detached { try ConversationParser.parse(data) }
                 let result = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
                 try Task.checkCancellation()
                 if let localCopy { try? FileManager.default.removeItem(at: localCopy.deletingLastPathComponent()) }
                 localCopy = nil
+                notice = nil
                 set(result, source: nil)
             } catch is CancellationError { notice = L10n.text("Cancelled"); DebugJournal.shared.record(.cancelled) }
             catch { notice = L10n.text("Web export unavailable: ") + Self.message(error); DebugJournal.shared.record(.failed, failure: error as? ExportFailure) }

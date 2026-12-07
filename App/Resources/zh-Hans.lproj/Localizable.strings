@@ -13,7 +13,6 @@
 "Interface language" = "界面语言";
 "Experimental web source" = "网页导出（实验功能）";
 "Enable authorized current-chat export" = "启用网页对话导出";
-"After enabling, reopen or refresh the conversation. Only data already loaded by the website is available. Partial history is never exported as complete. Enable only with applicable authorization." = "启用后请重新打开或刷新目标对话。仅使用网页自身已加载的数据；不会将不完整历史标记为完整导出。请在获得相应授权的前提下使用。";
 "Privacy" = "隐私";
 "No analytics or developer server. Diagnostic exports never contain conversation text, titles, URLs or credentials." = "无统计追踪或开发者服务器。诊断报告不含对话正文、标题、网址或登录凭据。";
 "Done" = "完成";
@@ -57,7 +56,10 @@
 "archiveMissing" = "压缩包内未找到对话记录。";
 "ambiguousArchive" = "归档结构存在歧义。";
 "attachmentUnavailable" = "附件不可用。";
-"partialConversation" = "网页尚未加载完整历史。请关闭此面板，在同一对话中向上浏览旧消息，再尝试导出；若仍无法验证完整性，请导入官方备份。";
 "captureUnavailable" = "没有捕获到完整对话数据。请刷新目标对话后重试；若仍失败，请导出诊断报告。";
 
 "Preparing export…" = "正在准备导出…";
+
+"After enabling, reopen or refresh the conversation. Export reads the current conversation and its preceding pages using the existing website session. Partial history is not exported as complete. Enable only with applicable authorization." = "启用后请重新打开或刷新目标对话。导出时使用现有网页会话读取当前对话及其历史分页，不会将部分历史标为完整。仅在获得相应授权时启用。";
+"Loaded %lld pages, %lld records" = "已读取 %lld 页，%lld 条记录";
+"partialConversation" = "未能验证全部历史分页，请重试或导入官方备份。";
