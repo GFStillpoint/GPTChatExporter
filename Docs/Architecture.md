@@ -9,3 +9,5 @@ Roadmap/verification: physical login tests; authorized data-source interface com
 Upstream research: https://github.com/pionxzh/chatgpt-exporter (data tree vocabulary, no code copied); https://github.com/unixwzrd/LogGPT (archive design, no code copied); https://github.com/weichsel/ZIPFoundation (linked dependency, MIT); https://github.com/yonaskolb/XcodeGen (build tool, MIT). Apple's WebKit and SwiftUI are system frameworks. All samples are synthetic.
 
 0.1.1: ConversationCapture observes ordinary same-origin fetch responses only when enabled. BrowserSession requests a bounded snapshot; flat responses with outstanding pagination are rejected by ConversationCore. Localization resources are independent of the exporter. No auth replay or token handling.
+
+0.1.2: debug share presentation is driven by an identifiable, validated file rather than separate URL and Boolean state. PaginationAssembler is isolated in ConversationCore and accepts only a uniquely connected, consistent chain of normally loaded pages with both endpoints confirmed. Disjoint pages are rejected; no requests are replayed.

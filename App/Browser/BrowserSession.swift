@@ -71,7 +71,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
                 return window.__gptExporterCapture?.snapshot(id) || {status: 0};
                 """, arguments: ["id": id], in: nil, contentWorld: .page)
             guard let object = result as? [String: Any], let status = object["status"] as? Int else { throw ExportFailure.invalidResponse }
-            if status == 200, let text = object["text"] as? String, let data = text.data(using: .utf8) {
+            if (status == 200 || status == 206), let text = object["text"] as? String, let data = text.data(using: .utf8) {
                 DebugJournal.shared.record(.webResponse, status: status, count: object["pages"] as? Int)
                 guard currentID == id else { throw ExportFailure.noConversation }
                 return data

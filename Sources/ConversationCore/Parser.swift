@@ -15,7 +15,11 @@ public enum ConversationParser {
         guard let root = try? JSONSerialization.jsonObject(with: data) else { throw ExportFailure.invalidJSON }
         let records: [[String: Any]]
         if let array = root as? [[String: Any]] { records = array }
-        else if let object = root as? [String: Any] { records = [object] }
+        else if let object = root as? [String: Any] {
+            if object["exporter_page_bundle"] as? Int == 1 {
+                records = [try PaginationAssembler.assemble(object)]
+            } else { records = [object] }
+        }
         else { throw ExportFailure.unsupportedFormat }
         var result = [Conversation](); var rejected = 0
         for record in records {
@@ -63,7 +67,7 @@ public enum ConversationParser {
             }
             for (index, raw) in array.enumerated() {
                 try Task.checkCancellation()
-                if let parsed = parseMessage(raw, fallbackID: "message-\(index)") { messages.append(parsed) }
+                if let parsed = parseMessage(raw["message"] as? [String: Any] ?? raw, fallbackID: "message-\(index)") { messages.append(parsed) }
                 else { skipped += 1 }
             }
         } else { throw ExportFailure.unsupportedFormat }

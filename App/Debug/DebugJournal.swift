@@ -7,6 +7,7 @@ final class DebugJournal {
     enum Kind: String, Codable {
         case pageFinished, navigationFailed, processTerminated, webRequested, webResponse
         case importStarted, importCompleted, exportStarted, exportCompleted, failed, cancelled
+        case shareRequested, sharePresented, shareDismissed
     }
     struct Event: Codable {
         let kind: Kind

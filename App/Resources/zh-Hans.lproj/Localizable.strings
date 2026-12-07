@@ -57,5 +57,7 @@
 "archiveMissing" = "压缩包内未找到对话记录。";
 "ambiguousArchive" = "归档结构存在歧义。";
 "attachmentUnavailable" = "附件不可用。";
-"partialConversation" = "网页仅加载了部分历史，不能保证完整导出。请使用官方备份导入。";
+"partialConversation" = "网页尚未加载完整历史。请关闭此面板，在同一对话中向上浏览旧消息，再尝试导出；若仍无法验证完整性，请导入官方备份。";
 "captureUnavailable" = "没有捕获到完整对话数据。请刷新目标对话后重试；若仍失败，请导出诊断报告。";
+
+"Preparing export…" = "正在准备导出…";

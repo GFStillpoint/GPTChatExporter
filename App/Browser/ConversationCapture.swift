@@ -65,7 +65,9 @@ enum ConversationCapture {
             if (!Array.isArray(data.messages) || !data.page_info) return;
             const p = data.page_info;
             if (typeof p.has_previous_page !== 'boolean' || typeof p.has_next_page !== 'boolean') return;
-            const key = String(p.start_cursor || '') + ':' + String(p.end_cursor || '');
+            const firstID = data.messages[0]?.id || data.messages[0]?.message?.id || '';
+            const lastID = data.messages[data.messages.length-1]?.id || data.messages[data.messages.length-1]?.message?.id || '';
+            const key = JSON.stringify([p.start_cursor || '', p.end_cursor || '', firstID, lastID, p.has_previous_page, p.has_next_page]);
             const previous = pages.get(key);
             const newSize = size - (previous?.text.length || 0) + text.length;
             if (newSize > limit || pages.size >= 300) { overflow = true; return; }
@@ -95,7 +97,7 @@ enum ConversationCapture {
           // A collection of disjoint partial pages is not evidence of completeness.
           const complete = records.find(x => x.page_info.has_previous_page === false && x.page_info.has_next_page === false);
           if (complete) return {status: 200, observed, pages: pages.size, text: JSON.stringify(complete)};
-          if (records.length) return {status: 206, observed, pages: pages.size};
+          if (records.length) return {status: 206, observed, pages: pages.size, text: JSON.stringify({exporter_page_bundle: 1, conversation_id: id, pages: records})};
           return {status, observed, pages: 0};
         },
         clear() { reset(''); }

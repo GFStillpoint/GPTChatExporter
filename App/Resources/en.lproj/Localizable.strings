@@ -57,5 +57,7 @@
 "archiveMissing" = "No conversations found in archive.";
 "ambiguousArchive" = "Ambiguous archive.";
 "attachmentUnavailable" = "Attachment unavailable.";
-"partialConversation" = "The website loaded only part of the history. Import an official archive for a complete export.";
+"partialConversation" = "The website loaded only part of the history. Close this panel, scroll up in the same conversation, and retry. If completeness cannot be verified, import an official archive.";
 "captureUnavailable" = "No complete conversation response was captured. Refresh the conversation and retry, or export diagnostics.";
+
+"Preparing export…" = "Preparing export…";

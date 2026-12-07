@@ -102,4 +102,17 @@ final class ExporterTests: XCTestCase {
         let data = Data(#"{"id":"example","messages":[{"role":"user","content":"Full"}],"page_info":{"has_previous_page":false,"has_next_page":false}}"#.utf8)
         XCTAssertEqual(try ConversationParser.parse(data).conversations.first?.messages.first?.content, "Full")
     }
+
+    func testOverlappingPageBundle() throws {
+        let data = Data(#"{"exporter_page_bundle":1,"conversation_id":"demo","pages":[{"id":"demo","messages":[{"id":"b","role":"assistant","content":"B"},{"id":"c","role":"user","content":"C"}],"page_info":{"has_previous_page":true,"has_next_page":false}},{"id":"demo","messages":[{"id":"a","role":"user","content":"A"},{"id":"b","role":"assistant","content":"B"}],"page_info":{"has_previous_page":false,"has_next_page":true}}]}"#.utf8)
+        XCTAssertEqual(try ConversationParser.parse(data).conversations[0].messages.map(\.content), ["A","B","C"])
+    }
+    func testDisjointPageBundleRejected() throws {
+        let data = Data(#"{"exporter_page_bundle":1,"conversation_id":"demo","pages":[{"id":"demo","messages":[{"id":"a","role":"user","content":"A"}],"page_info":{"has_previous_page":false,"has_next_page":true}},{"id":"demo","messages":[{"id":"c","role":"user","content":"C"}],"page_info":{"has_previous_page":true,"has_next_page":false}}]}"#.utf8)
+        XCTAssertThrowsError(try ConversationParser.parse(data)) { XCTAssertEqual($0 as? ExportFailure, .partialConversation) }
+    }
+    func testConflictingOverlapRejected() throws {
+        let data = Data(#"{"exporter_page_bundle":1,"conversation_id":"demo","pages":[{"messages":[{"id":"a","role":"user","content":"A"},{"id":"b","role":"assistant","content":"Old"}],"page_info":{"has_previous_page":false,"has_next_page":true}},{"messages":[{"id":"b","role":"assistant","content":"New"},{"id":"c","role":"user","content":"C"}],"page_info":{"has_previous_page":true,"has_next_page":false}}]}"#.utf8)
+        XCTAssertThrowsError(try ConversationParser.parse(data)) { XCTAssertEqual($0 as? ExportFailure, .partialConversation) }
+    }
 }

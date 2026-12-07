@@ -11,8 +11,9 @@ struct RootView: View {
     @State private var showImport = false
     @State private var showExport = false
     @State private var showSettings = false
-    @State private var debugURL: URL?
-    @State private var showDebug = false
+    @State private var debugShare: ShareRequest?
+    @State private var debugCleanupURL: URL?
+    @State private var showDebugError = false
     @State private var search = ""
 
     var body: some View {
@@ -45,8 +46,7 @@ struct RootView: View {
                             Button("Clear temporary data", systemImage: "trash") { state.clear() }.disabled(state.busy)
                             #if DEBUG
                             Button("Export diagnostics", systemImage: "ladybug") {
-                                if let url = try? DebugJournal.shared.export() { debugURL = url; showDebug = true }
-                                else { state.notice = L10n.text("Diagnostics export failed.") }
+                                prepareDebugShare()
                             }
                             #endif
                         } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("More")
@@ -79,11 +79,35 @@ struct RootView: View {
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showSettings = false } } }
             }
         }
-        .sheet(isPresented: $showDebug, onDismiss: {
-            if let debugURL { try? FileManager.default.removeItem(at: debugURL.deletingLastPathComponent()) }
-            debugURL = nil
-        }) { if let debugURL { ActivitySheet(url: debugURL) } }
+        .sheet(item: $debugShare, onDismiss: {
+            if let url = debugCleanupURL { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            debugCleanupURL = nil
+            DebugJournal.shared.record(.shareDismissed)
+        }) { item in
+            ActivitySheet(url: item.url)
+                .onAppear { DebugJournal.shared.record(.sharePresented) }
+        }
+        .alert(L10n.text("Diagnostics export failed."), isPresented: $showDebugError) {
+            Button(L10n.text("Done"), role: .cancel) {}
+        }
         .environment(\.locale, Locale(identifier: interfaceLanguage))
+    }
+
+    private func prepareDebugShare() {
+        guard debugShare == nil else { return }
+        do {
+            DebugJournal.shared.record(.shareRequested)
+            let url = try DebugJournal.shared.export()
+            guard FileManager.default.fileExists(atPath: url.path),
+                  (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0 else {
+                throw ExportFailure.storageFailure
+            }
+            debugCleanupURL = url
+            debugShare = ShareRequest(url: url)
+        } catch {
+            DebugJournal.shared.record(.failed, failure: .storageFailure)
+            showDebugError = true
+        }
     }
 
     private var exportSheet: some View {
@@ -91,7 +115,8 @@ struct RootView: View {
             Form {
                 if state.busy {
                     Section {
-                        ProgressView(value: state.progress)
+                        if state.progress == 0 { ProgressView(L10n.text("Preparing export…")) }
+                        else { ProgressView(value: state.progress) }
                         Button("Cancel task", role: .cancel) { state.cancel() }
                     }
                 }
@@ -150,6 +175,11 @@ struct RootView: View {
         case .media: return L10n.text("Images and media")
         }
     }
+}
+
+private struct ShareRequest: Identifiable {
+    let url: URL
+    var id: URL { url }
 }
 
 struct ActivitySheet: UIViewControllerRepresentable {
