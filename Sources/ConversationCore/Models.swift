@@ -3,7 +3,7 @@ import Foundation
 public enum ExportFailure: String, Error, Sendable {
     case invalidJSON, unsupportedFormat, missingCurrentNode, brokenTree, noMessages
     case inputTooLarge, noSelection, noConversation, notAuthorized, invalidResponse, storageFailure
-    case archiveMissing, ambiguousArchive, attachmentUnavailable, partialConversation, captureUnavailable
+    case archiveMissing, ambiguousArchive, attachmentUnavailable, partialConversation, captureUnavailable, rateLimited, requestTimeout, serverUnavailable
 }
 
 public struct Attachment: Codable, Sendable, Hashable {

@@ -8,6 +8,7 @@ final class DebugJournal {
         case pageFinished, navigationFailed, processTerminated, webRequested, webResponse
         case importStarted, importCompleted, exportStarted, exportCompleted, failed, cancelled
         case shareRequested, sharePresented, shareDismissed
+        case preflight, parsingStarted, writingStarted, packagingStarted, taskMinimized, taskRestored
     }
     struct Event: Codable {
         let kind: Kind
@@ -17,7 +18,7 @@ final class DebugJournal {
         let failure: ExportFailureCode?
     }
     enum ExportFailureCode: String, Codable {
-        case invalidJSON, unsupportedFormat, missingCurrentNode, brokenTree, noMessages, inputTooLarge, noSelection, noConversation, notAuthorized, invalidResponse, storageFailure, archiveMissing, ambiguousArchive, attachmentUnavailable, partialConversation, captureUnavailable, other
+        case invalidJSON, unsupportedFormat, missingCurrentNode, brokenTree, noMessages, inputTooLarge, noSelection, noConversation, notAuthorized, invalidResponse, storageFailure, archiveMissing, ambiguousArchive, attachmentUnavailable, partialConversation, captureUnavailable, rateLimited, requestTimeout, serverUnavailable, other
     }
     struct Report: Codable {
         let schemaVersion: Int

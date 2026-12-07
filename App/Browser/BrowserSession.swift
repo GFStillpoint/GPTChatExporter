@@ -60,8 +60,53 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
         view.evaluateJavaScript("window.__gptExporterCapture?.cancel()") { _, _ in }
     }
 
-    func loadCurrent(onProgress: (Int, Int) -> Void = { _, _ in }) async throws -> Data {
+    struct Preview: Sendable {
+        let id: String
+        let title: String
+        let initialRecords: Int
+        let totalPages: Int?
+        let exact: Bool
+    }
+    func previewCurrent() async throws -> Preview {
         guard let id = currentID else { throw ExportFailure.noConversation }
+        guard UserDefaults.standard.bool(forKey: "experimentalWeb") else { throw ExportFailure.notAuthorized }
+        for attempt in 0..<24 {
+            try Task.checkCancellation()
+            guard currentID == id else { throw ExportFailure.noConversation }
+            let result = try await view.callAsyncJavaScript(
+                """
+                if (location.origin !== 'https://chatgpt.com') return {status:403};
+                return window.__gptExporterCapture?.preview(id) || {status:0};
+                """, arguments: ["id": id], in: nil, contentWorld: .page)
+            guard let object = result as? [String: Any], let status = object["status"] as? Int else { throw ExportFailure.invalidResponse }
+            if status == 200 {
+                guard currentID == id else { throw ExportFailure.noConversation }
+                let title = (object["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? view.title ?? "ChatGPT"
+                return Preview(id: id, title: title, initialRecords: object["count"] as? Int ?? 0,
+                               totalPages: object["totalPages"] as? Int, exact: object["exact"] as? Bool ?? false)
+            }
+            if status == 0 && attempt < 23 { try await Task.sleep(nanoseconds: 250_000_000); continue }
+            throw Self.captureError(status)
+        }
+        throw ExportFailure.captureUnavailable
+    }
+    private static func captureError(_ status: Int) -> ExportFailure {
+        switch status {
+        case 401, 403: return .notAuthorized
+        case 404: return .captureUnavailable
+        case 408: return .requestTimeout
+        case 409: return .noConversation
+        case 413: return .inputTooLarge
+        case 206, 422: return .partialConversation
+        case 429: return .rateLimited
+        case 500...599: return .serverUnavailable
+        case 0: return .captureUnavailable
+        default: return .invalidResponse
+        }
+    }
+
+    func loadCurrent(expectedID: String, onProgress: (Int, Int) -> Void = { _, _ in }) async throws -> Data {
+        guard let id = currentID, id == expectedID else { throw ExportFailure.noConversation }
         guard UserDefaults.standard.bool(forKey: "experimentalWeb") else { throw ExportFailure.notAuthorized }
         DebugJournal.shared.record(.webRequested)
         var started = false
@@ -85,6 +130,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
                 DebugJournal.shared.record(.webResponse, status: status, count: pages)
                 if status == 200, let text = object["text"] as? String, let data = text.data(using: .utf8) {
                     guard currentID == id else { throw ExportFailure.noConversation }
+                    onProgress(max(1, pages), count)
                     return data
                 }
                 if status == 206 && pages > 0 {
@@ -98,11 +144,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
                     try await Task.sleep(nanoseconds: 250_000_000)
                     continue
                 }
-                if status == 401 || status == 403 { throw ExportFailure.notAuthorized }
-                if status == 413 { throw ExportFailure.inputTooLarge }
-                if status == 206 || status == 422 { throw ExportFailure.partialConversation }
-                if status == 409 { throw ExportFailure.noConversation }
-                throw ExportFailure.captureUnavailable
+                throw Self.captureError(status)
             }
             throw ExportFailure.partialConversation
         } catch {

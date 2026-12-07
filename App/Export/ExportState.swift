@@ -5,33 +5,106 @@ import ExportEngine
 
 @MainActor
 final class ExportState: ObservableObject {
-    @Published var conversations: [Conversation] = []
+    enum Phase: String {
+        case idle, checking, ready, reading, importing, parsing, writing, packaging, completed, failed, cancelled
+        var busy: Bool { [.checking, .reading, .importing, .parsing, .writing, .packaging].contains(self) }
+        var label: String {
+            switch self {
+            case .idle: return "Export"
+            case .checking: return "Checking conversation"
+            case .ready: return "Ready to export"
+            case .reading: return "Reading history"
+            case .importing: return "Importing archive"
+            case .parsing: return "Validating messages"
+            case .writing: return "Writing files"
+            case .packaging: return "Finalizing and checking files"
+            case .completed: return "Export complete"
+            case .failed: return "Task failed"
+            case .cancelled: return "Cancelled"
+            }
+        }
+    }
+    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var failedStage: Phase?
+    @Published private(set) var preview: BrowserSession.Preview?
+    @Published private(set) var conversations: [Conversation] = []
     @Published var selected = Set<String>()
     @Published var options = ExportOptions()
-    @Published var artifact: ExportArtifact?
-    @Published var busy = false
+    @Published private(set) var artifact: ExportArtifact?
     @Published var notice: String?
-    @Published var rejected = 0
-    @Published var progress = 0.0
+    @Published private(set) var rejected = 0
+    @Published private(set) var pagesLoaded = 0
+    @Published private(set) var recordsLoaded = 0
+    @Published private(set) var actualPages: Int?
+    @Published private(set) var groupsDone = 0
+    @Published private(set) var groupsTotal = 0
+    @Published private(set) var startedAt: Date?
+    @Published private(set) var holdsBrowser = false
+    @Published private(set) var cancelling = false
     private var sourceURL: URL?
     private var task: Task<Void, Never>?
     private var localCopy: URL?
     private weak var activeBrowser: BrowserSession?
+    var busy: Bool { phase.busy }
+    var hasTask: Bool { phase != .idle }
+    var isWeb: Bool { preview != nil }
+    var selectedMessages: Int { conversations.filter { selected.contains($0.id) }.reduce(0) { $0 + $1.messages.count } }
+    var knownTotalPages: Int? { actualPages ?? preview?.totalPages }
+    var totalIsExact: Bool { actualPages != nil || preview?.exact == true }
+    var pageFraction: Double? {
+        guard let total = knownTotalPages, total > 0, pagesLoaded <= total else { return nil }
+        return min(Double(pagesLoaded) / Double(total), actualPages == nil ? 0.99 : 1)
+    }
 
-    func cancel() { task?.cancel(); activeBrowser?.cancelCapture() }
-    func set(_ result: SourceResult, source: URL?) {
+    func cancel() {
+        guard busy, !cancelling else { return }
+        cancelling = true; task?.cancel(); activeBrowser?.cancelCapture()
+    }
+    private func begin(_ phase: Phase, browser: BrowserSession? = nil) {
+        self.phase = phase; notice = nil; failedStage = nil; startedAt = Date(); cancelling = false
+        holdsBrowser = browser != nil; activeBrowser = browser
+    }
+    private func finish() {
+        holdsBrowser = false; activeBrowser = nil; cancelling = false; task = nil
+    }
+    private func fail(_ error: Error, prefix: String) {
+        failedStage = phase
+        if error is CancellationError || Task.isCancelled {
+            notice = L10n.text("Cancelled"); phase = .cancelled
+            DebugJournal.shared.record(.cancelled)
+        } else {
+            notice = L10n.text(prefix) + Self.message(error); phase = .failed
+            DebugJournal.shared.record(.failed, failure: error as? ExportFailure)
+        }
+    }
+
+    func prepareCurrent(_ session: BrowserSession) {
+        guard !busy else { return }
+        clear(); begin(.checking, browser: session)
+        task = Task {
+            defer { finish() }
+            do {
+                let value = try await session.previewCurrent()
+                try Task.checkCancellation()
+                preview = value; recordsLoaded = value.initialRecords; pagesLoaded = 1
+                if value.exact { actualPages = value.totalPages }
+                phase = .ready
+                DebugJournal.shared.record(.preflight, count: value.totalPages)
+            } catch { fail(error, prefix: "Web export unavailable: ") }
+        }
+    }
+    private func set(_ result: SourceResult, source: URL?) {
         conversations = result.conversations
         selected = Set(conversations.map(\.id))
-        sourceURL = source
-        rejected = result.rejectedCount
-        if rejected > 0 { notice = String(format: L10n.text("%lld conversation records could not be parsed."), Int64(rejected)) }
+        sourceURL = source; rejected = result.rejectedCount
+        notice = rejected > 0 ? String(format: L10n.text("%lld conversation records could not be parsed."), Int64(rejected)) : nil
     }
     func importFile(_ url: URL) {
         guard !busy else { return }
-        clear(); busy = true; notice = nil; progress = 0
+        clear(); begin(.importing)
         DebugJournal.shared.record(.importStarted)
         task = Task {
-            defer { busy = false }
+            defer { finish() }
             do {
                 let worker = Task.detached(priority: .userInitiated) {
                     let access = url.startAccessingSecurityScopedResource()
@@ -51,71 +124,86 @@ final class ExportState: ObservableObject {
                     try? FileManager.default.removeItem(at: copy.deletingLastPathComponent())
                     throw CancellationError()
                 }
-                if let localCopy { try? FileManager.default.removeItem(at: localCopy.deletingLastPathComponent()) }
-                localCopy = copy
-                set(result, source: copy); DebugJournal.shared.record(.importCompleted, count: result.conversations.count)
-            } catch is CancellationError { notice = L10n.text("Cancelled"); DebugJournal.shared.record(.cancelled) }
-            catch { notice = L10n.text("Import failed: ") + Self.message(error); DebugJournal.shared.record(.failed, failure: error as? ExportFailure) }
+                localCopy = copy; set(result, source: copy); phase = .ready
+                DebugJournal.shared.record(.importCompleted, count: result.conversations.count)
+            } catch { fail(error, prefix: "Import failed: ") }
         }
     }
-    func importCurrent(_ session: BrowserSession) {
-        guard !busy else { return }
-        clear(); busy = true; notice = nil; progress = 0
-        activeBrowser = session
+    func readCurrent(_ session: BrowserSession, exportAfterReading: Bool) {
+        guard !busy, let preview, conversations.isEmpty else { return }
+        pagesLoaded = 1; recordsLoaded = preview.initialRecords
+        actualPages = preview.exact ? preview.totalPages : nil
+        let opts = options
+        begin(.reading, browser: session)
         task = Task {
-            defer { busy = false; activeBrowser = nil }
+            defer { finish() }
             do {
-                let data = try await session.loadCurrent { [weak self] pages, count in
-                    self?.notice = String(format: L10n.text("Loaded %lld pages, %lld records"), Int64(pages), Int64(count))
+                let data = try await session.loadCurrent(expectedID: preview.id) { [weak self] pages, count in
+                    self?.pagesLoaded = pages; self?.recordsLoaded = count
                 }
-                let worker = Task.detached { try ConversationParser.parse(data) }
+                try Task.checkCancellation()
+                actualPages = pagesLoaded; holdsBrowser = false; activeBrowser = nil
+                phase = .parsing
+                DebugJournal.shared.record(.parsingStarted, count: recordsLoaded)
+                let worker = Task.detached(priority: .userInitiated) { try ConversationParser.parse(data) }
                 let result = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
                 try Task.checkCancellation()
-                if let localCopy { try? FileManager.default.removeItem(at: localCopy.deletingLastPathComponent()) }
-                localCopy = nil
-                notice = nil
                 set(result, source: nil)
-            } catch is CancellationError { notice = L10n.text("Cancelled"); DebugJournal.shared.record(.cancelled) }
-            catch { notice = L10n.text("Web export unavailable: ") + Self.message(error); DebugJournal.shared.record(.failed, failure: error as? ExportFailure) }
+                if exportAfterReading {
+                    try await writeFiles(options: opts)
+                } else { phase = .ready }
+            } catch { fail(error, prefix: (phase == .writing || phase == .packaging) ? "Export failed: " : "Web export unavailable: ") }
         }
     }
     func run() {
-        guard !busy else { return }
-        let values = conversations.filter { selected.contains($0.id) }
-        let opts = options; let source = sourceURL
-        guard !values.isEmpty else { return }
-        if let artifact { try? FileManager.default.removeItem(at: artifact.url.deletingLastPathComponent()) }
-        busy = true; notice = nil; progress = 0; artifact = nil
-        DebugJournal.shared.record(.exportStarted, count: values.count)
+        guard !busy, !selected.isEmpty, !conversations.isEmpty else { return }
+        let opts = options
+        begin(.writing)
         task = Task {
-            defer { busy = false }
-            do {
-                let resolver: AttachmentResolver?
-                if let source {
-                    resolver = { attachment, destination in try ArchiveAttachmentResolver.extract(attachment: attachment, from: source, to: destination) }
-                } else { resolver = nil }
-                let reportProgress: @Sendable (Int, Int) -> Void = { [weak self] done, total in
-                    Task { @MainActor in self?.progress = Double(done) / Double(max(total, 1)) }
-                }
-                let worker = Task.detached(priority: .userInitiated) {
-                    try Exporter.make(conversations: values, options: opts, resolver: resolver, progress: reportProgress)
-                }
-                let result = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
-                if Task.isCancelled {
-                    try? FileManager.default.removeItem(at: result.url.deletingLastPathComponent())
-                    throw CancellationError()
-                }
-                artifact = result; progress = 1
-                DebugJournal.shared.record(.exportCompleted, count: result.messageCount)
-            } catch is CancellationError { notice = L10n.text("Cancelled"); DebugJournal.shared.record(.cancelled) }
-            catch { notice = L10n.text("Export failed: ") + Self.message(error); DebugJournal.shared.record(.failed, failure: error as? ExportFailure) }
+            defer { finish() }
+            do { try await writeFiles(options: opts) }
+            catch { fail(error, prefix: "Export failed: ") }
         }
+    }
+    private func writeFiles(options opts: ExportOptions) async throws {
+        let values = conversations.filter { selected.contains($0.id) }
+        guard !values.isEmpty else { throw ExportFailure.noSelection }
+        if let artifact { try? FileManager.default.removeItem(at: artifact.url.deletingLastPathComponent()) }
+        artifact = nil; phase = .writing; groupsDone = 0; groupsTotal = opts.merge ? 1 : values.count
+        DebugJournal.shared.record(.exportStarted, count: values.count)
+        DebugJournal.shared.record(.writingStarted)
+        let resolver: AttachmentResolver?
+        if let source = sourceURL {
+            resolver = { attachment, destination in try ArchiveAttachmentResolver.extract(attachment: attachment, from: source, to: destination) }
+        } else { resolver = nil }
+        let report: @Sendable (Int, Int) -> Void = { [weak self] done, total in
+            Task { @MainActor in
+                guard let self, self.phase == .writing || self.phase == .packaging else { return }
+                self.groupsDone = done; self.groupsTotal = total
+                if done == total && self.phase != .packaging {
+                    self.phase = .packaging
+                    DebugJournal.shared.record(.packagingStarted)
+                }
+            }
+        }
+        let worker = Task.detached(priority: .userInitiated) {
+            try Exporter.make(conversations: values, options: opts, resolver: resolver, progress: report)
+        }
+        let result = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+        if Task.isCancelled {
+            try? FileManager.default.removeItem(at: result.url.deletingLastPathComponent())
+            throw CancellationError()
+        }
+        artifact = result; phase = .completed
+        DebugJournal.shared.record(.exportCompleted, count: result.messageCount)
     }
     func clear() {
         guard !busy else { return }
         if let localCopy { try? FileManager.default.removeItem(at: localCopy.deletingLastPathComponent()) }
         if let artifact { try? FileManager.default.removeItem(at: artifact.url.deletingLastPathComponent()) }
-        localCopy = nil; sourceURL = nil; artifact = nil; conversations = []; selected = []; rejected = 0; notice = nil
+        localCopy = nil; sourceURL = nil; artifact = nil; conversations = []; selected = []; rejected = 0
+        preview = nil; pagesLoaded = 0; recordsLoaded = 0; actualPages = nil; groupsDone = 0; groupsTotal = 0
+        startedAt = nil; notice = nil; failedStage = nil; phase = .idle
     }
     private static func message(_ error: Error) -> String {
         if let failure = error as? ExportFailure { return L10n.text(failure.rawValue) }

@@ -66,3 +66,17 @@ test('cancel prevents following page',async()=>{
  const e=env([page(['b'],true,false,'b')]);await begin(e);e.adapter.cancel();
  assert.equal((await e.adapter.step(ID)).status,409);assert.equal(e.calls.length,1);
 });
+
+test('preflight is read-only and unknown total stays unknown',async()=>{
+ const e=env([page(['b','c'],true,false,'b')]);
+ await begin(e);
+ e.adapter.cancel();
+ const p=e.adapter.preview(ID);
+ assert.equal(p.status,200);assert.equal(p.count,2);assert.equal(p.totalPages,null);assert.equal(p.exact,false);
+ assert.equal(e.calls.length,1);
+ assert.equal((await e.adapter.step(ID)).status,409);
+});
+test('preflight confirms one complete page without fetching',async()=>{
+ const e=env([page(['a','b'],false,false,'a')]);await begin(e);
+ const p=e.adapter.preview(ID);assert.equal(p.totalPages,1);assert.equal(p.exact,true);assert.equal(e.calls.length,1);
+});

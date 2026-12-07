@@ -105,13 +105,26 @@ enum ConversationCapture {
     });
   };
   Object.defineProperty(window,'__gptExporterCapture',{value:{
+    // Read only metadata from the already observed response; no requests.
+    preview(id) {
+      id=id.toLowerCase();
+      if(routeID()!==id) return status(409);
+      if(!current || current.id!==id) return status(0);
+      if(current.code!==200) return status(current.code);
+      const data=current.data, tree=isTree(data);
+      const single=tree || data.page_info.has_previous_page===false;
+      const reported=data.page_info?.total_pages;
+      return {status:200,pages:1,count:tree?Object.keys(data.mapping).length:data.messages.length,
+        totalPages:single?1:(Number.isSafeInteger(reported)&&reported>1?reported:null),
+        exact:single,title:typeof data.title==='string'?data.title:''};
+    },
     start(id) {
       stop(); id=id.toLowerCase();
       if(routeID()!==id) return status(409);
       if(!current || current.id!==id) return status(0);
       if(current.code!==200) return status(current.code);
       const data=current.data;
-      if(isTree(data)) return {status:200,pages:1,text:JSON.stringify(data)};
+      if(isTree(data)) return {status:200,pages:1,count:Object.keys(data.mapping).length,text:JSON.stringify(data)};
       try {
         const ids=pageIDs(data);
         job={id,first:data,messages:data.messages.slice(),ids:new Map(ids.map((x,i)=>[x,data.messages[i]])),
