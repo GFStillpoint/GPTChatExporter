@@ -13,6 +13,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        if UserDefaults.standard.bool(forKey: "experimentalWeb") { ConversationCapture.install(on: config.userContentController) }
         view = WKWebView(frame: .zero, configuration: config)
         super.init()
         view.navigationDelegate = self
@@ -27,6 +28,11 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
     func back() { view.goBack() }
     func forward() { view.goForward() }
     func reload() { view.reload() }
+    func configureCapture(_ enabled: Bool) {
+        view.configuration.userContentController.removeAllUserScripts()
+        if enabled { ConversationCapture.install(on: view.configuration.userContentController) }
+        view.reload()
+    }
     private func refreshState() {
         canGoBack = view.canGoBack; canGoForward = view.canGoForward
         isLoading = view.isLoading
@@ -50,28 +56,36 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
         return nil
     }
-    // Experimental, user-initiated, same-origin only. Never reads auth/session,
-    // localStorage, cookies or bearer tokens. No requests after an auth failure.
+    // Only reads data already delivered by ordinary website navigation.
     func loadCurrent() async throws -> Data {
         guard let id = currentID else { throw ExportFailure.noConversation }
+        guard UserDefaults.standard.bool(forKey: "experimentalWeb") else { throw ExportFailure.notAuthorized }
         DebugJournal.shared.record(.webRequested)
-        let result = try await view.callAsyncJavaScript(
-            """
-            if (location.origin !== 'https://chatgpt.com') return {status: 403};
-            const response = await fetch('/backend-api/conversation/' + encodeURIComponent(id), {
-                method: 'GET', credentials: 'same-origin', redirect: 'error',
-                headers: {'Accept':'application/json'}, cache: 'no-store'
-            });
-            if (!response.ok) return {status: response.status};
-            const text = await response.text();
-            if (text.length > 100000000) return {status: 413};
-            return {status: response.status, text: text};
-            """, arguments: ["id": id], in: nil, contentWorld: .page)
-        guard currentID == id, let object = result as? [String: Any], let status = object["status"] as? Int else { throw ExportFailure.invalidResponse }
-        DebugJournal.shared.record(.webResponse, status: status)
-        guard status == 200 else { throw status == 401 || status == 403 ? ExportFailure.notAuthorized : ExportFailure.invalidResponse }
-        guard let text = object["text"] as? String, let data = text.data(using: .utf8) else { throw ExportFailure.invalidResponse }
-        return data
+        // The page may still be decoding its normal response.
+        for attempt in 0..<20 {
+            try Task.checkCancellation()
+            guard currentID == id else { throw ExportFailure.noConversation }
+            let result = try await view.callAsyncJavaScript(
+                """
+                if (location.origin !== 'https://chatgpt.com') return {status: 403};
+                return window.__gptExporterCapture?.snapshot(id) || {status: 0};
+                """, arguments: ["id": id], in: nil, contentWorld: .page)
+            guard let object = result as? [String: Any], let status = object["status"] as? Int else { throw ExportFailure.invalidResponse }
+            if status == 200, let text = object["text"] as? String, let data = text.data(using: .utf8) {
+                DebugJournal.shared.record(.webResponse, status: status, count: object["pages"] as? Int)
+                guard currentID == id else { throw ExportFailure.noConversation }
+                return data
+            }
+            if status == 401 || status == 403 || status == 404 || status == 413 || attempt == 19 {
+                DebugJournal.shared.record(.webResponse, status: status, count: object["pages"] as? Int)
+                if status == 206 { throw ExportFailure.partialConversation }
+                if status == 401 || status == 403 { throw ExportFailure.notAuthorized }
+                if status == 413 { throw ExportFailure.inputTooLarge }
+                throw ExportFailure.captureUnavailable
+            }
+            try await Task.sleep(nanoseconds: 250_000_000)
+        }
+        throw ExportFailure.captureUnavailable
     }
 }
 

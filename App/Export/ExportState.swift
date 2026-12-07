@@ -23,7 +23,7 @@ final class ExportState: ObservableObject {
         selected = Set(conversations.map(\.id))
         sourceURL = source
         rejected = result.rejectedCount
-        if rejected > 0 { notice = "\(rejected) conversation records could not be parsed." }
+        if rejected > 0 { notice = String(format: L10n.text("%lld conversation records could not be parsed."), Int64(rejected)) }
     }
     func importFile(_ url: URL) {
         guard !busy else { return }
@@ -53,8 +53,8 @@ final class ExportState: ObservableObject {
                 if let localCopy { try? FileManager.default.removeItem(at: localCopy.deletingLastPathComponent()) }
                 localCopy = copy
                 set(result, source: copy); DebugJournal.shared.record(.importCompleted, count: result.conversations.count)
-            } catch is CancellationError { notice = "Cancelled"; DebugJournal.shared.record(.cancelled) }
-            catch { notice = "Import failed: " + Self.message(error); DebugJournal.shared.record(.failed, failure: error as? ExportFailure) }
+            } catch is CancellationError { notice = L10n.text("Cancelled"); DebugJournal.shared.record(.cancelled) }
+            catch { notice = L10n.text("Import failed: ") + Self.message(error); DebugJournal.shared.record(.failed, failure: error as? ExportFailure) }
         }
     }
     func importCurrent(_ session: BrowserSession) {
@@ -70,8 +70,8 @@ final class ExportState: ObservableObject {
                 if let localCopy { try? FileManager.default.removeItem(at: localCopy.deletingLastPathComponent()) }
                 localCopy = nil
                 set(result, source: nil)
-            } catch is CancellationError { notice = "Cancelled"; DebugJournal.shared.record(.cancelled) }
-            catch { notice = "Web export unavailable: " + Self.message(error); DebugJournal.shared.record(.failed, failure: error as? ExportFailure) }
+            } catch is CancellationError { notice = L10n.text("Cancelled"); DebugJournal.shared.record(.cancelled) }
+            catch { notice = L10n.text("Web export unavailable: ") + Self.message(error); DebugJournal.shared.record(.failed, failure: error as? ExportFailure) }
         }
     }
     func run() {
@@ -102,8 +102,8 @@ final class ExportState: ObservableObject {
                 }
                 artifact = result; progress = 1
                 DebugJournal.shared.record(.exportCompleted, count: result.messageCount)
-            } catch is CancellationError { notice = "Cancelled"; DebugJournal.shared.record(.cancelled) }
-            catch { notice = "Export failed: " + Self.message(error); DebugJournal.shared.record(.failed, failure: error as? ExportFailure) }
+            } catch is CancellationError { notice = L10n.text("Cancelled"); DebugJournal.shared.record(.cancelled) }
+            catch { notice = L10n.text("Export failed: ") + Self.message(error); DebugJournal.shared.record(.failed, failure: error as? ExportFailure) }
         }
     }
     func clear() {
@@ -113,6 +113,7 @@ final class ExportState: ObservableObject {
         localCopy = nil; sourceURL = nil; artifact = nil; conversations = []; selected = []; rejected = 0; notice = nil
     }
     private static func message(_ error: Error) -> String {
-        (error as? ExportFailure)?.rawValue ?? "Operation could not be completed."
+        if let failure = error as? ExportFailure { return L10n.text(failure.rawValue) }
+        return L10n.text("Operation could not be completed.")
     }
 }

@@ -22,7 +22,10 @@ public enum ConversationParser {
             try Task.checkCancellation()
             do { result.append(try parseRecord(record)) }
             catch is CancellationError { throw CancellationError() }
-            catch { rejected += 1 }
+            catch let error as ExportFailure {
+                if records.count == 1 { throw error }
+                rejected += 1
+            } catch { rejected += 1 }
         }
         guard !result.isEmpty else { throw ExportFailure.unsupportedFormat }
         return SourceResult(conversations: result, rejectedCount: rejected)
@@ -54,6 +57,10 @@ public enum ConversationParser {
             }
             // Off-path historical branches are intentionally excluded.
         } else if let array = record["messages"] as? [[String: Any]] {
+            if let page = record["page_info"] as? [String: Any],
+               page["has_previous_page"] as? Bool != false || page["has_next_page"] as? Bool != false {
+                throw ExportFailure.partialConversation
+            }
             for (index, raw) in array.enumerated() {
                 try Task.checkCancellation()
                 if let parsed = parseMessage(raw, fallbackID: "message-\(index)") { messages.append(parsed) }

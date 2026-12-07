@@ -7,6 +7,7 @@ struct RootView: View {
     @StateObject private var browser = BrowserSession()
     @StateObject private var state = ExportState()
     @AppStorage("experimentalWeb") private var experimentalWeb = false
+    @AppStorage("interfaceLanguage") private var interfaceLanguage = "zh-Hans"
     @State private var showImport = false
     @State private var showExport = false
     @State private var showSettings = false
@@ -45,7 +46,7 @@ struct RootView: View {
                             #if DEBUG
                             Button("Export diagnostics", systemImage: "ladybug") {
                                 if let url = try? DebugJournal.shared.export() { debugURL = url; showDebug = true }
-                                else { state.notice = "Diagnostics export failed." }
+                                else { state.notice = L10n.text("Diagnostics export failed.") }
                             }
                             #endif
                         } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("More")
@@ -59,9 +60,16 @@ struct RootView: View {
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 Form {
+                    Section("Language") {
+                        Picker("Interface language", selection: $interfaceLanguage) {
+                            Text("简体中文").tag("zh-Hans")
+                            Text("English").tag("en")
+                        }
+                    }
                     Section("Experimental web source") {
                         Toggle("Enable authorized current-chat export", isOn: $experimentalWeb)
-                        Text("Private web endpoints are unsupported and may fail. Enable only with applicable authorization. The official archive import works independently.")
+                            .onChange(of: experimentalWeb) { _, value in browser.configureCapture(value) }
+                        Text("After enabling, reopen or refresh the conversation. Only data already loaded by the website is available. Partial history is never exported as complete. Enable only with applicable authorization.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     Section("Privacy") {
@@ -75,6 +83,7 @@ struct RootView: View {
             if let debugURL { try? FileManager.default.removeItem(at: debugURL.deletingLastPathComponent()) }
             debugURL = nil
         }) { if let debugURL { ActivitySheet(url: debugURL) } }
+        .environment(\.locale, Locale(identifier: interfaceLanguage))
     }
 
     private var exportSheet: some View {
@@ -88,12 +97,12 @@ struct RootView: View {
                 }
                 if let notice = state.notice { Section { Text(notice).font(.footnote) } }
                 if state.conversations.isEmpty && !state.busy {
-                    Section { Text(experimentalWeb ? "Open a conversation on the website, or import an official archive." : "Import an official archive, or enable authorized web export in Settings.").foregroundStyle(.secondary) }
+                    Section { Text(experimentalWeb ? L10n.text("Open a conversation on the website, or import an official archive.") : L10n.text("Import an official archive, or enable authorized web export in Settings.")).foregroundStyle(.secondary) }
                 }
                 if !state.conversations.isEmpty {
                     Section("Conversations") {
                         TextField("Search titles", text: $search)
-                        Button(state.selected.count == state.conversations.count ? "Deselect all" : "Select all") {
+                        Button(state.selected.count == state.conversations.count ? L10n.text("Deselect all") : L10n.text("Select all")) {
                             state.selected = state.selected.count == state.conversations.count ? [] : Set(state.conversations.map(\.id))
                         }.disabled(state.busy)
                         ForEach(state.conversations.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { c in
@@ -136,9 +145,9 @@ struct RootView: View {
 
     private func categoryTitle(_ category: Attachment.Category) -> String {
         switch category {
-        case .uploaded: return "Uploaded files"
-        case .generated: return "Generated files"
-        case .media: return "Images and media"
+        case .uploaded: return L10n.text("Uploaded files")
+        case .generated: return L10n.text("Generated files")
+        case .media: return L10n.text("Images and media")
         }
     }
 }

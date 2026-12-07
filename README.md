@@ -1,11 +1,11 @@
 # GPTChatExporter
 
-Native, local-first iOS conversation export utility. Development preview (0.1.0); no signed binary is supplied. Download the unsigned Debug IPA from the latest successful Actions run.
+Native, local-first iOS conversation export utility. Development preview (0.1.1); no signed binary is supplied. Download the unsigned Debug IPA from the latest successful Actions run.
 
 ## Use
 - Open ChatGPT in the embedded WebKit browser. Authentication is managed by the website.
 - Import an official ChatGPT data export (ZIP or conversations JSON), or compatible JSON; select conversations, choose attachment options, export to Files or share.
-- Experimental current-conversation export is disabled by default. Enable only if you have authorization for programmatic extraction under applicable service terms. It uses a same-origin read-only request with the existing web session and stops at authentication/permission failures. No credential harvesting, authentication bypass, or automatic scraping.
+- Experimental current-conversation export is disabled by default. Enable only if you have authorization for programmatic extraction under applicable service terms. It observes successful same-origin conversation responses already loaded by the website, without replaying requests or extracting tokens. Refresh the target conversation after enabling. Partial/paginated captures are rejected unless a complete response is available. Simplified Chinese is the default app interface; English is available in Settings.
 - Debug builds include **Export diagnostics** in the menu. Diagnostic JSON contains only enumerated events, status codes and counts, never URLs, conversation text, titles, identifiers, cookies, tokens or raw errors.
 
 ## Build

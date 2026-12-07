@@ -91,4 +91,15 @@ final class ExporterTests: XCTestCase {
             XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), attachment.filename)
         }
     }
+
+    func testRejectIncompletePaginatedConversation() throws {
+        let data = Data(#"{"id":"example","messages":[{"role":"user","content":"Recent only"}],"page_info":{"has_previous_page":true,"has_next_page":false}}"#.utf8)
+        XCTAssertThrowsError(try ConversationParser.parse(data)) { error in
+            XCTAssertEqual(error as? ExportFailure, .partialConversation)
+        }
+    }
+    func testAcceptCompleteFlatConversation() throws {
+        let data = Data(#"{"id":"example","messages":[{"role":"user","content":"Full"}],"page_info":{"has_previous_page":false,"has_next_page":false}}"#.utf8)
+        XCTAssertEqual(try ConversationParser.parse(data).conversations.first?.messages.first?.content, "Full")
+    }
 }

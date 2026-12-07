@@ -16,11 +16,12 @@ final class DebugJournal {
         let failure: ExportFailureCode?
     }
     enum ExportFailureCode: String, Codable {
-        case invalidJSON, unsupportedFormat, missingCurrentNode, brokenTree, noMessages, inputTooLarge, noSelection, noConversation, notAuthorized, invalidResponse, storageFailure, archiveMissing, ambiguousArchive, attachmentUnavailable, other
+        case invalidJSON, unsupportedFormat, missingCurrentNode, brokenTree, noMessages, inputTooLarge, noSelection, noConversation, notAuthorized, invalidResponse, storageFailure, archiveMissing, ambiguousArchive, attachmentUnavailable, partialConversation, captureUnavailable, other
     }
     struct Report: Codable {
         let schemaVersion: Int
         let appVersion: String
+        let buildNumber: String
         let osMajor: Int
         let events: [Event]
     }
@@ -34,8 +35,9 @@ final class DebugJournal {
         #endif
     }
     func export() throws -> URL {
-        let report = Report(schemaVersion: 1,
+        let report = Report(schemaVersion: 2,
                             appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
+                            buildNumber: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
                             osMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion, events: events)
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("diagnostic-" + UUID().uuidString)
