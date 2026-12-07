@@ -14,8 +14,10 @@ struct RootView: View {
     @State private var debugShare: ShareRequest?
     @State private var debugCleanupURL: URL?
     @State private var showDebugError = false
-    @State private var search = ""
+    private enum Replacement { case web, local }
+    @State private var replacement: Replacement = .web
     @State private var confirmReplace = false
+    @State private var newAfterDismiss = false
 
     var body: some View {
         NavigationStack {
@@ -41,14 +43,13 @@ struct RootView: View {
                             }.buttonStyle(.plain).padding(10).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
                         }
                         HStack {
-                            Button { showImport = true } label: { Label("Import", systemImage: "folder") }.disabled(state.busy)
+                            Button { requestNew(.local) } label: { Label("Import", systemImage: "folder") }.disabled(state.busy)
                             Spacer()
                             Button {
-                                if state.hasTask { showExport = true; DebugJournal.shared.record(.taskRestored) }
-                                else { openNewExport() }
-                            } label: { Label("Export", systemImage: "square.and.arrow.up") }
+                                requestNew(.web)
+                            } label: { Label(state.hasTask ? L10n.text("New export") : L10n.text("Export"), systemImage: "square.and.arrow.up") }
                             .buttonStyle(.borderedProminent)
-                            .disabled(state.busy || (!state.hasTask && !(experimentalWeb && browser.hasConversation)))
+                            .disabled(state.busy || !(experimentalWeb && browser.hasConversation))
                         }
                     }.padding(.horizontal, 16).padding(.vertical, 8).background(.bar)
                 }
@@ -65,7 +66,7 @@ struct RootView: View {
                             Button("Home", systemImage: "house") { browser.home() }.disabled(state.holdsBrowser)
                             Button("Settings", systemImage: "gear") { showSettings = true }.disabled(state.busy)
                             Button("New export", systemImage: "plus.circle") {
-                                if state.hasTask { confirmReplace = true } else { openNewExport() }
+                                requestNew(.web)
                             }.disabled(state.busy || !(experimentalWeb && browser.hasConversation))
                             Button("Clear temporary data", systemImage: "trash") { state.clear() }.disabled(state.busy)
                             #if DEBUG
@@ -78,9 +79,12 @@ struct RootView: View {
                 }
         }
         .fileImporter(isPresented: $showImport, allowedContentTypes: [.json, .zip]) { result in
-            if case let .success(url) = result { search = ""; showExport = true; state.importFile(url) }
+            if case let .success(url) = result { showExport = true; state.importFile(url) }
         }
-        .sheet(isPresented: $showExport, onDismiss: { if state.busy { DebugJournal.shared.record(.taskMinimized) } }) { exportSheet }
+        .sheet(isPresented: $showExport, onDismiss: {
+            if state.busy { DebugJournal.shared.record(.taskMinimized) }
+            if newAfterDismiss { newAfterDismiss = false; requestNew(.web) }
+        }) { exportSheet }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 Form {
@@ -115,15 +119,25 @@ struct RootView: View {
             Button(L10n.text("Done"), role: .cancel) {}
         }
         .confirmationDialog(L10n.text("Replace current task?"), isPresented: $confirmReplace, titleVisibility: .visible) {
-            Button(L10n.text("New export"), role: .destructive) { openNewExport() }
+            Button(L10n.text(replacement == .web ? "New export" : "Import"), role: .destructive) { openReplacement() }
             Button(L10n.text("Cancel"), role: .cancel) {}
         } message: { Text(L10n.text("Save any existing result before replacing the task.")) }
         .environment(\.locale, Locale(identifier: interfaceLanguage))
     }
 
-    private func openNewExport() {
-        search = ""; showExport = true
-        if experimentalWeb && browser.hasConversation { state.prepareCurrent(browser) }
+    private func requestNew(_ kind: Replacement) {
+        guard !state.busy else { return }
+        replacement = kind
+        if state.hasTask { confirmReplace = true } else { openReplacement() }
+    }
+
+    private func openReplacement() {
+        switch replacement {
+        case .local: showImport = true
+        case .web:
+            guard experimentalWeb && browser.hasConversation else { return }
+            state.prepareCurrent(browser); showExport = true
+        }
     }
 
     private func prepareDebugShare() {
@@ -153,7 +167,7 @@ struct RootView: View {
     private var exportSheet: some View {
         ExportTaskView(state: state, browser: browser, experimentalWeb: experimentalWeb,
                        onClose: { showExport = false },
-                       onNew: { confirmReplace = true; showExport = false })
+                       onNew: { newAfterDismiss = true; showExport = false })
     }
 }
 
