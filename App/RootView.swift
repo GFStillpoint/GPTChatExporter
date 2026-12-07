@@ -93,6 +93,7 @@ struct RootView: View {
         }
         .sheet(isPresented: $showExport, onDismiss: {
             if state.busy { DebugJournal.shared.record(.taskMinimized) }
+            if state.savedToFiles { state.clear() }
             if newAfterDismiss { newAfterDismiss = false; requestNew(.web) }
         }) { exportSheet }
         .sheet(isPresented: $showSettings) {
@@ -158,7 +159,7 @@ struct RootView: View {
         case .local: showImport = true
         case .web:
             guard experimentalWeb && browser.hasConversation else { return }
-            state.prepareCurrent(browser); showExport = true
+            state.startCurrent(browser); showExport = true
         }
     }
 
@@ -197,7 +198,7 @@ struct RootView: View {
 
     private var exportSheet: some View {
         ExportTaskView(state: state, browser: browser, experimentalWeb: experimentalWeb,
-                       onClose: { showExport = false },
+                       onClose: { showExport = false; if state.savedToFiles { state.clear() } },
                        onNew: { newAfterDismiss = true; showExport = false })
     }
 }

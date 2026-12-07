@@ -144,4 +144,21 @@ final class ExporterTests: XCTestCase {
         XCTAssertEqual(c.messages.map(\.id),["u","a"])
         XCTAssertEqual(c.omittedNodes,2)
     }
+
+    func testExplicitVisibleCommentaryAndUnsupportedCount() throws {
+        let data = Data(#"{"id":"demo","messages":[{"id":"u","role":"user","content":"Question"},{"id":"p","role":"assistant","channel":"commentary","recipient":"all","metadata":{"is_visually_hidden_from_conversation":false},"content":"Visible update"},{"id":"hidden","role":"assistant","channel":"analysis","recipient":"all","metadata":{"is_visually_hidden_from_conversation":false},"content":"Private reasoning"},{"id":"unknown","role":"assistant","channel":"final","content":{"content_type":"future_type"}},{"id":"a","role":"assistant","channel":"final","content":"Answer"}]}"#.utf8)
+        let c = try ConversationParser.parse(data).conversations[0]
+        XCTAssertEqual(c.messages.map(\.id), ["u","p","a"])
+        XCTAssertEqual(c.unsupportedVisibleNodes, 1)
+        XCTAssertEqual(c.omittedNodes, 2)
+    }
+    func testRenamePreservesBytesAndExtension() throws {
+        let c = Conversation(id:"demo",title:"Example",messages:[Message(id:"m",role:"user",content:"Test")])
+        let output = try Exporter.make(conversations:[c],options:ExportOptions())
+        defer { try? FileManager.default.removeItem(at: output.url.deletingLastPathComponent()) }
+        let original = try Data(contentsOf:output.url)
+        let renamed = try Exporter.renamed(output,name:"新名称.json")
+        XCTAssertEqual(renamed.url.lastPathComponent,"新名称.json")
+        XCTAssertEqual(try Data(contentsOf:renamed.url),original)
+    }
 }

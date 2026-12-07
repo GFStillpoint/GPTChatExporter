@@ -19,7 +19,7 @@ public struct Attachment: Codable, Sendable, Hashable {
     }
 }
 
-public struct Message: Codable, Sendable, Identifiable {
+public struct Message: Codable, Sendable, Identifiable, Equatable {
     public let id: String
     public let role: String
     public let timestamp: Double?
@@ -33,22 +33,23 @@ public struct Message: Codable, Sendable, Identifiable {
     }
 }
 
-public struct Conversation: Codable, Sendable, Identifiable {
+public struct Conversation: Codable, Sendable, Identifiable, Equatable {
     public let id: String
     public let title: String
     public let createdAt: Double?
     public let updatedAt: Double?
     public var messages: [Message]
     public let omittedNodes: Int
+    public let unsupportedVisibleNodes: Int?
     public let warnings: [String]
     public init(id: String, title: String, createdAt: Double? = nil, updatedAt: Double? = nil,
-                messages: [Message], omittedNodes: Int = 0, warnings: [String] = []) {
+                messages: [Message], omittedNodes: Int = 0, warnings: [String] = [], unsupportedVisibleNodes: Int? = nil) {
         self.id = id; self.title = title; self.createdAt = createdAt; self.updatedAt = updatedAt
-        self.messages = messages; self.omittedNodes = omittedNodes; self.warnings = warnings
+        self.messages = messages; self.omittedNodes = omittedNodes; self.warnings = warnings; self.unsupportedVisibleNodes = unsupportedVisibleNodes
     }
 }
 
-public struct ExportDocument: Codable, Sendable {
+public struct ExportDocument: Codable, Sendable, Equatable {
     public let schemaVersion: String
     public let visibilityPolicy: String?
     public let conversations: [Conversation]

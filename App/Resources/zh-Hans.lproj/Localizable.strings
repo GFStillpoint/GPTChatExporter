@@ -123,3 +123,11 @@
 "Save another copy" = "另存一份";
 "Save to Files" = "保存到文件";
 "Share" = "分享";
+
+"Export duration" = "导出耗时";
+"Preview transcript" = "预览对话";
+"First message" = "首条消息";
+"Last message" = "末条消息";
+"Rename file" = "重命名文件";
+"File name" = "文件名称";
+"Unsupported visible records" = "未支持的可见记录";

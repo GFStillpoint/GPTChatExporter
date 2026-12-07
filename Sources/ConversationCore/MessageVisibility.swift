@@ -7,7 +7,13 @@ enum MessageVisibility {
         guard role == "user" || role == "assistant" else { return false }
         let meta = raw["metadata"] as? [String: Any] ?? [:]
         guard meta["is_visually_hidden_from_conversation"] as? Bool != true else { return false }
-        if let channel = raw["channel"] as? String, channel != "final", !channel.isEmpty { return false }
+        if let channel = raw["channel"] as? String, channel != "final", !channel.isEmpty {
+            // Preserve only explicitly visible commentary addressed to the user.
+            // Never include analysis, reasoning, system or private tool messages.
+            guard role == "assistant", channel == "commentary",
+                  meta["is_visually_hidden_from_conversation"] as? Bool == false,
+                  let recipient = raw["recipient"] as? String, ["all", "user"].contains(recipient) else { return false }
+        }
         if role == "assistant", let recipient = raw["recipient"] as? String,
            !recipient.isEmpty, !["all", "user"].contains(recipient) { return false }
         return true
@@ -39,6 +45,6 @@ enum MessageVisibility {
         return Conversation(id: conversation.id, title: conversation.title, createdAt: conversation.createdAt,
             updatedAt: conversation.updatedAt, messages: messages,
             omittedNodes: conversation.omittedNodes + removed,
-            warnings: conversation.warnings + ["Legacy import: excluded tool output and recognized connector request envelopes."])
+            warnings: conversation.warnings + ["Legacy import: excluded tool output and recognized connector request envelopes."], unsupportedVisibleNodes: conversation.unsupportedVisibleNodes)
     }
 }

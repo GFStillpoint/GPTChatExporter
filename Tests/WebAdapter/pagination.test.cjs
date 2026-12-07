@@ -80,3 +80,19 @@ test('preflight confirms one complete page without fetching',async()=>{
  const e=env([page(['a','b'],false,false,'a')]);await begin(e);
  const p=e.adapter.preview(ID);assert.equal(p.totalPages,1);assert.equal(p.exact,true);assert.equal(e.calls.length,1);
 });
+
+test('explicit transient retry resumes validated pages without re-reading them',async()=>{
+ const e=env([page(['e'],true,false,'e'),page(['c','d'],true,true,'c'),{status:503,body:{}},page(['a','b'],false,true,'a')]);
+ await begin(e);assert.equal((await e.adapter.step(ID)).pages,2);
+ const failure=await e.adapter.step(ID);assert.equal(failure.status,503);assert.equal(failure.pages,2);
+ const resumed=e.adapter.start(ID,true);assert.equal(resumed.pages,2);assert.equal(resumed.status,206);
+ const done=await e.adapter.step(ID);assert.equal(done.status,200);
+ assert.deepEqual(JSON.parse(done.text).messages.map(x=>x.id),['a','b','c','d','e']);
+ assert.equal(e.calls.length,4);
+});
+test('rate limit discards checkpoint and does not automatically retry',async()=>{
+ const e=env([page(['e'],true,false,'e'),page(['c'],true,true,'c'),{status:429,body:{}}]);
+ await begin(e);await e.adapter.step(ID);assert.equal((await e.adapter.step(ID)).status,429);
+ assert.equal(e.calls.length,3);
+ assert.equal(e.adapter.start(ID,true).pages,1);
+});

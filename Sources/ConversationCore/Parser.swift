@@ -39,7 +39,20 @@ public enum ConversationParser {
     public static func parseRecord(_ record: [String: Any]) throws -> Conversation {
         let id = record["id"] as? String ?? record["conversation_id"] as? String ?? UUID().uuidString
         let title = record["title"] as? String ?? "Conversation"
-        var messages = [Message](); var skipped = 0; var warnings = [String]()
+        var messages = [Message](); var skipped = 0; var unsupported = 0; var warnings = [String]()
+        func append(_ raw: [String: Any], fallbackID: String) {
+            let role = (raw["author"] as? [String: Any])?["role"] as? String ?? raw["role"] as? String ?? ""
+            if let parsed = parseMessage(raw, fallbackID: fallbackID) {
+                messages.append(parsed)
+            } else {
+                skipped += 1
+                if MessageVisibility.isVisible(raw, role: role) {
+                    let content = raw["content"] as? [String: Any] ?? [:]
+                    let type = content["content_type"] as? String ?? "text"
+                    if !["text","multimodal_text","code","execution_output"].contains(type) { unsupported += 1 }
+                }
+            }
+        }
         if let mapping = record["mapping"] as? [String: [String: Any]] {
             guard var cursor = record["current_node"] as? String else { throw ExportFailure.missingCurrentNode }
             var visited = Set<String>(); var path = [[String: Any]]()
@@ -55,9 +68,7 @@ public enum ConversationParser {
             }
             for node in path.reversed() {
                 if let raw = node["message"] as? [String: Any] {
-                    if let parsed = parseMessage(raw, fallbackID: node["id"] as? String ?? UUID().uuidString) {
-                        messages.append(parsed)
-                    } else { skipped += 1 }
+                    append(raw, fallbackID: node["id"] as? String ?? UUID().uuidString)
                 }
             }
             // Off-path historical branches are intentionally excluded.
@@ -68,15 +79,14 @@ public enum ConversationParser {
             }
             for (index, raw) in array.enumerated() {
                 try Task.checkCancellation()
-                if let parsed = parseMessage(raw["message"] as? [String: Any] ?? raw, fallbackID: "message-\(index)") { messages.append(parsed) }
-                else { skipped += 1 }
+                append(raw["message"] as? [String: Any] ?? raw, fallbackID: "message-\(index)")
             }
         } else { throw ExportFailure.unsupportedFormat }
         guard !messages.isEmpty else { throw ExportFailure.noMessages }
         if skipped > 0 { warnings.append("Non-visible, tool, unsupported, or empty records were excluded from the transcript.") }
         return Conversation(id: id, title: title,
             createdAt: number(record["create_time"]), updatedAt: number(record["update_time"]),
-            messages: messages, omittedNodes: skipped, warnings: warnings)
+            messages: messages, omittedNodes: skipped, warnings: warnings, unsupportedVisibleNodes: unsupported)
     }
 
     private static func number(_ value: Any?) -> Double? {

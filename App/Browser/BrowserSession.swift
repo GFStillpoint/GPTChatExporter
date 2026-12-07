@@ -105,7 +105,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
     }
 
-    func loadCurrent(expectedID: String, onProgress: (Int, Int) -> Void = { _, _ in }) async throws -> Data {
+    func loadCurrent(expectedID: String, resume: Bool = false, onProgress: (Int, Int) -> Void = { _, _ in }) async throws -> Data {
         guard let id = currentID, id == expectedID else { throw ExportFailure.noConversation }
         guard UserDefaults.standard.bool(forKey: "experimentalWeb") else { throw ExportFailure.notAuthorized }
         DebugJournal.shared.record(.webRequested)
@@ -116,18 +116,19 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
             while Date() < deadline {
                 try Task.checkCancellation()
                 guard currentID == id else { throw ExportFailure.noConversation }
+                let pageStart = Date()
                 let result = try await view.callAsyncJavaScript(
                     """
                     if (location.origin !== 'https://chatgpt.com') return {status: 403};
                     const capture = window.__gptExporterCapture;
                     if (!capture) return {status: 0};
-                    return step ? await capture.step(id) : capture.start(id);
-                    """, arguments: ["id": id, "step": started], in: nil, contentWorld: .page)
+                    return step ? await capture.step(id) : capture.start(id, resume);
+                    """, arguments: ["id": id, "step": started, "resume": resume], in: nil, contentWorld: .page)
                 try Task.checkCancellation()
                 guard let object = result as? [String: Any], let status = object["status"] as? Int else { throw ExportFailure.invalidResponse }
                 let pages = object["pages"] as? Int ?? 0
                 let count = object["count"] as? Int ?? 0
-                DebugJournal.shared.record(.webResponse, status: status, count: pages)
+                DebugJournal.shared.record(.webResponse, status: status, count: pages, elapsedMS: max(0, Int(Date().timeIntervalSince(pageStart) * 1000)))
                 if status == 200, let text = object["text"] as? String, let data = text.data(using: .utf8) {
                     guard currentID == id else { throw ExportFailure.noConversation }
                     onProgress(max(1, pages), count)
@@ -136,6 +137,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
                 if status == 206 && pages > 0 {
                     started = true
                     onProgress(pages, count)
+                    // Keep the existing conservative pacing. Never parallelize dependent cursors.
                     try await Task.sleep(nanoseconds: 250_000_000)
                     continue
                 }
@@ -148,7 +150,8 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
             }
             throw ExportFailure.partialConversation
         } catch {
-            cancelCapture()
+            // Only transient errors may leave a validated in-memory checkpoint.
+            if Task.isCancelled || ![ExportFailure.requestTimeout, .serverUnavailable].contains(error as? ExportFailure ?? .invalidResponse) { cancelCapture() }
             throw error
         }
     }

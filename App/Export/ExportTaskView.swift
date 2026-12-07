@@ -9,7 +9,9 @@ struct ExportTaskView: View {
     let onClose: () -> Void
     let onNew: () -> Void
     @State private var search = ""
-    @State private var showDetails = false
+    @State private var showPreview = false
+    @State private var showRename = false
+    @State private var fileName = ""
     @State private var saveRequest: SaveRequest?
     @State private var saveError = false
     @State private var confirmCancel = false
@@ -23,7 +25,7 @@ struct ExportTaskView: View {
         return String(format: t("%lld pages · total unknown"), Int64(state.pagesLoaded))
     }
     private var canStart: Bool {
-        !state.busy && ((state.preview != nil && state.conversations.isEmpty) || !state.selected.isEmpty)
+        !state.busy && ((state.isWeb && state.conversations.isEmpty && browser.hasConversation) || !state.selected.isEmpty)
     }
     private var isFinished: Bool { state.phase == .completed && state.artifact != nil }
     var body: some View {
@@ -55,6 +57,18 @@ struct ExportTaskView: View {
                 saveRequest = nil
             }
         }
+        .sheet(isPresented: $showPreview) {
+            TranscriptPreview(conversations: state.selectedConversations)
+        }
+        .alert(t("Rename file"), isPresented: $showRename) {
+            TextField(t("File name"), text: $fileName)
+            Button(t("Cancel"), role: .cancel) {}
+            Button(t("Done")) {
+                do { try state.renameArtifact(fileName) } catch { saveError = true }
+            }
+        }
+        .sensoryFeedback(.success, trigger: state.savedToFiles) { _, new in new }
+        .sensoryFeedback(.success, trigger: isFinished) { _, new in new }
         .alert(t("Could not save the file."), isPresented: $saveError) {
             Button(t("Done"), role: .cancel) {}
         }
@@ -85,9 +99,7 @@ struct ExportTaskView: View {
                     metric(t("Visible messages"), String(state.selectedMessages))
                 }
             }
-            if state.phase == .ready && state.preview != nil && state.conversations.isEmpty {
-                Text(t("Preflight reads metadata only. History is fetched after confirmation.")).font(.footnote).foregroundStyle(.secondary)
-            }
+
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
     private func metric(_ title: String, _ value: String) -> some View {
@@ -125,7 +137,7 @@ struct ExportTaskView: View {
         VStack(alignment: .leading, spacing: 16) {
             if state.preview == nil && state.conversations.isEmpty {
                 Text(t(experimentalWeb ? "Open a conversation on the website, or import an official archive." : "Import an official archive, or enable authorized web export in Settings.")).font(.footnote).foregroundStyle(.secondary)
-                if experimentalWeb && browser.hasConversation { Button(t("Check again")) { state.prepareCurrent(browser) } }
+                if !state.isWeb && experimentalWeb && browser.hasConversation { Button(t("Check again")) { state.startCurrent(browser) } }
             }
             if state.conversations.count > 1 {
                 TextField(t("Search titles"), text: $search).textFieldStyle(.roundedBorder)
@@ -157,12 +169,7 @@ struct ExportTaskView: View {
                         }
                     if state.conversations.count > 1 { Toggle(t("Merge selected chats"), isOn: $state.options.merge) }
                 }
-                if state.isWeb && state.conversations.isEmpty && !state.totalIsExact {
-                    DisclosureGroup(t("Advanced"), isExpanded: $showDetails) {
-                        Button(t("Scan full history first")) { state.readCurrent(browser, exportAfterReading: false) }
-                        Text(t("Scan reads history once, then reuses it when exporting.")).font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
+
             }
         }
     }
@@ -173,9 +180,22 @@ struct ExportTaskView: View {
                 LabeledContent(t("File size"), value: ByteCountFormatter.string(fromByteCount: result.byteCount, countStyle: .file))
                 LabeledContent(t("Visible messages"), value: String(result.messageCount))
                 LabeledContent(t("Excluded source records"), value: String(state.omittedRecords))
+                let unsupported = state.selectedConversations.compactMap(\.unsupportedVisibleNodes).reduce(0, +)
+                if unsupported > 0 { LabeledContent(t("Unsupported visible records"), value: String(unsupported)).foregroundStyle(.orange) }
                 if state.rejected > 0 { LabeledContent(t("Rejected conversations"), value: String(state.rejected)) }
                 if result.missingAttachments > 0 { LabeledContent(t("Unavailable attachments"), value: String(result.missingAttachments)) }
-                Text(result.url.lastPathComponent).font(.footnote).foregroundStyle(.secondary)
+                LabeledContent(t("Export duration"), value: String(format: "%.1f s", state.elapsed))
+                Button {
+                    fileName = result.url.deletingPathExtension().lastPathComponent
+                    showRename = true
+                } label: {
+                    HStack {
+                        Text(result.url.lastPathComponent).font(.footnote).lineLimit(2)
+                        Spacer()
+                        Image(systemName: "pencil")
+                    }
+                }.disabled(state.saveInProgress)
+                Button(t("Preview transcript")) { showPreview = true }
             }
         }
     }
@@ -204,7 +224,7 @@ struct ExportTaskView: View {
             }
         } else if canStart {
             Button {
-                if state.isWeb && state.conversations.isEmpty { state.readCurrent(browser, exportAfterReading: true) }
+                if state.isWeb && state.conversations.isEmpty { state.startCurrent(browser, retry: true) }
                 else { state.run() }
             } label: {
                 Text(t(state.phase == .failed || state.phase == .cancelled ? "Retry" : "Start export")).frame(maxWidth: .infinity)

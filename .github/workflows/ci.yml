@@ -52,7 +52,7 @@ jobs:
     permissions:
       contents: write
     concurrency:
-      group: publish-v0.1.7
+      group: publish-preview
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -65,22 +65,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          grep -F 'MARKETING_VERSION: "0.1.7"' project.yml
-          mv dist/GPTChatExporter-unsigned-debug.ipa dist/GPTChatExporter-v0.1.7-debug.ipa
-          unzip -tq dist/GPTChatExporter-v0.1.7-debug.ipa
           python3 - <<'PY'
-          import plistlib,zipfile
-          with zipfile.ZipFile('dist/GPTChatExporter-v0.1.7-debug.ipa') as z:
+          import pathlib,plistlib,re,zipfile,shutil,hashlib
+          config=pathlib.Path('project.yml').read_text()
+          version=re.search(r'MARKETING_VERSION:\s*"([0-9]+\.[0-9]+\.[0-9]+)"',config).group(1)
+          build=re.search(r'CURRENT_PROJECT_VERSION:\s*"([0-9]+)"',config).group(1)
+          src=pathlib.Path('dist/GPTChatExporter-unsigned-debug.ipa')
+          dest=src.with_name(f'GPTChatExporter-v{version}-debug.ipa')
+          with zipfile.ZipFile(src) as z:
+              assert z.testzip() is None
               p=plistlib.loads(z.read('Payload/GPTChatExporter.app/Info.plist'))
-              assert p['CFBundleShortVersionString']=='0.1.7'
-              assert p['CFBundleVersion']=='9'
+              assert p['CFBundleShortVersionString']==version
+              assert p['CFBundleVersion']==build
               assert p.get('CFBundleIcons')
+              assert any(n.endswith('/Assets.car') for n in z.namelist())
+          src.rename(dest)
+          (dest.parent/'SHA256SUMS.txt').write_text(hashlib.sha256(dest.read_bytes()).hexdigest()+'  '+dest.name+'\n')
+          pathlib.Path('dist/version.txt').write_text(version)
           PY
-          (cd dist && sha256sum GPTChatExporter-v0.1.7-debug.ipa > SHA256SUMS.txt)
-          if gh release view v0.1.7 >/dev/null 2>&1; then
+          version=$(cat dist/version.txt)
+          if gh release view "v$version" >/dev/null 2>&1; then
             echo 'Release already exists; refusing to overwrite it.'
             exit 0
           fi
-          gh release create v0.1.7 dist/GPTChatExporter-v0.1.7-debug.ipa dist/SHA256SUMS.txt \
-            --target "$GITHUB_SHA" --title "GPTChatExporter v0.1.7" --prerelease \
-            --notes "Development preview. Refined export workflow, native Save to Files, task minimization, approved icon and compact visible transcript JSON. Unsigned Debug IPA; signing required. No real user data included. Web export remains experimental and authorization-dependent."
+          gh release create "v$version" "dist/GPTChatExporter-v$version-debug.ipa" dist/SHA256SUMS.txt Design/AppIcon.jpg \
+            --target "$GITHUB_SHA" --title "GPTChatExporter v$version" --prerelease \
+            --notes "Development preview. One-tap export, validated transient-error recovery, compact transcript, file preview and rename, stronger archive validation, and approved icon. Unsigned Debug IPA; signing required. Web export remains experimental and authorization-dependent."

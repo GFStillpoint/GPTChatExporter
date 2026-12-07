@@ -8,11 +8,13 @@ final class DebugJournal {
         case pageFinished, navigationFailed, processTerminated, webRequested, webResponse
         case importStarted, importCompleted, exportStarted, exportCompleted, failed, cancelled
         case shareRequested, sharePresented, shareDismissed, fileSaved
-        case preflight, parsingStarted, filterCompleted, writingStarted, packagingStarted, taskMinimized, taskRestored
+        case preflight, readCompleted, parsingStarted, filterCompleted, writingStarted, packagingStarted, taskMinimized, taskRestored
     }
     struct Event: Codable {
         let kind: Kind
         let secondsSinceLaunch: Int
+        let millisecondsSinceLaunch: Int
+        let elapsedMS: Int?
         let status: Int?
         let count: Int?
         let failure: ExportFailureCode?
@@ -29,15 +31,16 @@ final class DebugJournal {
     }
     private let start = Date()
     private var events: [Event] = []
-    func record(_ kind: Kind, status: Int? = nil, count: Int? = nil, failure: ExportFailure? = nil) {
+    func record(_ kind: Kind, status: Int? = nil, count: Int? = nil, failure: ExportFailure? = nil, elapsedMS: Int? = nil) {
         #if DEBUG
         events.append(Event(kind: kind, secondsSinceLaunch: max(0, Int(Date().timeIntervalSince(start))),
+                            millisecondsSinceLaunch: max(0, Int(Date().timeIntervalSince(start) * 1000)), elapsedMS: elapsedMS,
                             status: status, count: count, failure: kind == .failed ? failure.flatMap { ExportFailureCode(rawValue: $0.rawValue) } ?? .other : nil))
         if events.count > 500 { events.removeFirst(events.count - 500) }
         #endif
     }
     func export() throws -> URL {
-        let report = Report(schemaVersion: 2,
+        let report = Report(schemaVersion: 3,
                             appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
                             buildNumber: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
                             osMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion, events: events)

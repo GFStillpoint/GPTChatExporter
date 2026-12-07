@@ -77,12 +77,13 @@ public enum Exporter {
             try Task.checkCancellation()
             let name = zipRequired ? "conversations-\(index + 1)-" + safeName(group[0].title) : base
             let file = payload.appendingPathComponent(name + ".json")
-            let data = try encoder.encode(document(group))
+            let expected = document(group)
+            let data = try encoder.encode(expected)
             try data.write(to: file, options: .atomic)
             // Validate by decoding the bytes actually written.
             let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
             let verified = try decoder.decode(ExportDocument.self, from: Data(contentsOf: file))
-            guard verified.conversations.map({ $0.messages.count }) == group.map({ $0.messages.count }) else { throw ExportFailure.storageFailure }
+            guard verified == expected else { throw ExportFailure.storageFailure }
             progress(index + 1, groups.count)
         }
         try Task.checkCancellation()
@@ -90,7 +91,25 @@ public enum Exporter {
         if zipRequired {
             try FileManager.default.zipItem(at: payload, to: output, shouldKeepParent: false)
             let verified = try Archive(url: output, accessMode: .read)
-            guard verified.contains(where: { $0.type == .file && $0.path.hasSuffix(".json") }) else { throw ExportFailure.storageFailure }
+            let expectedFiles = try FileManager.default.subpathsOfDirectory(atPath: payload.path).filter {
+                var directory: ObjCBool = false
+                return FileManager.default.fileExists(atPath: payload.appendingPathComponent($0).path, isDirectory: &directory) && !directory.boolValue
+            }
+            let actual = verified.filter { $0.type == .file }
+            guard Set(actual.map(\.path)) == Set(expectedFiles), actual.count == expectedFiles.count else { throw ExportFailure.storageFailure }
+            for entry in actual {
+                try Task.checkCancellation()
+                // ZIPFoundation verifies CRC while extracting. Compare CRC and byte count with the input file.
+                let original = payload.appendingPathComponent(entry.path)
+                let size = try original.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? -1
+                guard size >= 0, UInt64(size) == entry.uncompressedSize else { throw ExportFailure.storageFailure }
+                var count = 0
+                _ = try verified.extract(entry) { chunk in
+                    try Task.checkCancellation()
+                    count += chunk.count
+                }
+                guard count == size else { throw ExportFailure.storageFailure }
+            }
         } else {
             try FileManager.default.moveItem(at: payload.appendingPathComponent(base + ".json"), to: output)
         }
@@ -98,6 +117,19 @@ public enum Exporter {
         completed = true
         return ExportArtifact(url: output, messageCount: conversations.reduce(0) { $0 + $1.messages.count },
                               missingAttachments: missing, conversationCount: conversations.count, byteCount: byteCount)
+    }
+
+    public static func renamed(_ artifact: ExportArtifact, name: String) throws -> ExportArtifact {
+        let ext = artifact.url.pathExtension
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw ExportFailure.storageFailure }
+        let stem = trimmed.lowercased().hasSuffix("." + ext.lowercased()) ? String(trimmed.dropLast(ext.count+1)) : trimmed
+        let target = artifact.url.deletingLastPathComponent().appendingPathComponent(safeName(stem) + "." + ext)
+        if target == artifact.url { return artifact }
+        guard !FileManager.default.fileExists(atPath: target.path) else { throw ExportFailure.storageFailure }
+        try FileManager.default.moveItem(at: artifact.url, to: target)
+        return ExportArtifact(url: target, messageCount: artifact.messageCount, missingAttachments: artifact.missingAttachments,
+                              conversationCount: artifact.conversationCount, byteCount: artifact.byteCount)
     }
 
     private static func safeName(_ name: String) -> String {

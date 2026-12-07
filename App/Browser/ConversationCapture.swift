@@ -65,10 +65,11 @@ enum ConversationCapture {
     return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+signature(v[k])).join(',')+'}';
   }
   function complete() {
-    const out = {...job.first,messages:job.messages,
+    const messages = job.chunks.slice().reverse().flat();
+    const out = {...job.first,messages,
       page_info:{...job.first.page_info,has_previous_page:false,has_next_page:false,
-        start_cursor:idOf(job.messages[0]),end_cursor:idOf(job.messages[job.messages.length-1])}};
-    const result={status:200,pages:job.pages,count:job.messages.length,text:JSON.stringify(out)};
+        start_cursor:idOf(messages[0]),end_cursor:idOf(messages[messages.length-1])}};
+    const result={status:200,pages:job.pages,count:job.count,text:JSON.stringify(out)};
     stop(); return result;
   }
   // Observe only ordinary, successful, top-frame conversation detail reads.
@@ -118,8 +119,13 @@ enum ConversationCapture {
         totalPages:single?1:(Number.isSafeInteger(reported)&&reported>1?reported:null),
         exact:single,title:typeof data.title==='string'?data.title:''};
     },
-    start(id) {
-      stop(); id=id.toLowerCase();
+    start(id, resume=false) {
+      id=id.toLowerCase();
+      if(resume && job && job.id===id && routeID()===id && job.ticket===serial &&
+         job.pausedAt && Date.now()-job.pausedAt < 120000) {
+        job.pausedAt=0; return status(206,job.count,job.pages);
+      }
+      stop();
       if(routeID()!==id) return status(409);
       if(!current || current.id!==id) return status(0);
       if(current.code!==200) return status(current.code);
@@ -127,16 +133,16 @@ enum ConversationCapture {
       if(isTree(data)) return {status:200,pages:1,count:Object.keys(data.mapping).length,text:JSON.stringify(data)};
       try {
         const ids=pageIDs(data);
-        job={id,first:data,messages:data.messages.slice(),ids:new Map(ids.map((x,i)=>[x,data.messages[i]])),
+        job={id,first:data,chunks:[data.messages.slice()],count:ids.length,pausedAt:0,ids:new Map(ids.map((x,i)=>[x,data.messages[i]])),
           cursor:data.page_info.start_cursor,previous:data.page_info.has_previous_page,
           seen:new Set(),pages:1,bytes:current.size,template:current.template,ticket:serial};
         if(!job.previous)return complete();
-        return status(206,job.messages.length,job.pages);
+        return status(206,job.count,job.pages);
       } catch(e) { stop(); return status(typeof e==='number'?e:422); }
     },
     async step(id) {
       id=id.toLowerCase();
-      if(!job || job.id!==id || routeID()!==id || job.ticket!==serial){stop();return status(409);}
+      if(!job || job.pausedAt || job.id!==id || routeID()!==id || job.ticket!==serial){stop();return status(409);}
       const active=job;
       if(active.pages>=MAX_PAGES || active.bytes>=LIMIT){stop();return status(413);}
       const cursor=active.cursor;
@@ -170,15 +176,22 @@ enum ConversationCapture {
         }
         if(!additions.length)throw 422;
         for(const message of additions)active.ids.set(idOf(message),message);
-        active.messages=additions.concat(active.messages);
+        active.chunks.push(additions); active.count+=additions.length;
         active.pages++;active.bytes+=size;
         active.previous=data.page_info.has_previous_page;active.cursor=data.page_info.start_cursor;
         if(!active.previous)return complete();
         if(typeof active.cursor!=='string'||!active.cursor.length||active.seen.has(active.cursor))throw 422;
-        return status(206,active.messages.length,active.pages);
+        return status(206,active.count,active.pages);
       } catch(e){
         const code=typeof e==='number'?e: (ac.signal.aborted?408:0);
-        const result=status(code,active.messages.length,active.pages);stop();return result;
+        const result=status(code,active.count,active.pages);
+        // Keep only already validated pages after a transient timeout or 5xx.
+        // No automatic retry; authorization and rate-limit errors discard the checkpoint.
+        if(job===active && routeID()===id && active.ticket===serial &&
+           (code===408 || (code>=500 && code<=599))) {
+          active.seen.delete(cursor); active.pausedAt=Date.now();
+        } else stop();
+        return result;
       } finally {clearTimeout(timer);if(controller===ac)controller=null;}
     },
     cancel(){stop();},
