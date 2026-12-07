@@ -1,6 +1,6 @@
 # GPTChatExporter
 
-Native, local-first iOS conversation export utility. Development preview (0.1.4); no signed binary is supplied. Download the unsigned Debug IPA from the latest successful Actions run.
+Native, local-first iOS conversation export utility. Development preview (0.1.5); no signed binary is supplied. Download the unsigned Debug IPA from the latest successful Actions run.
 
 ## Use
 - Open ChatGPT in the embedded WebKit browser. Authentication is managed by the website.
@@ -10,8 +10,10 @@ Native, local-first iOS conversation export utility. Development preview (0.1.4)
 
 - Export first checks the current conversation without fetching earlier pages. Choose Start export or Scan full history first. The scan reuses the results, reports exact totals only when established, and the task may be minimized within the app. While web history is being read, keep the current page open; iOS background suspension is not supported. Errors retain their stage and counts; retry begins from the initial page unless a complete scan is already available.
 
+- The default visible transcript excludes internal tool calls and tool output. Legacy exports are cleaned using a conservative connector-envelope signature; visible final replies and user code are kept. JSON is compact; results report file size. The icon is generated from original vector geometry during build.
+
 ## Build
-iOS 17+, Xcode, XcodeGen. Run `xcodegen generate` then build the GPTChatExporter scheme. `swift test` tests the platform-neutral packages. GitHub Actions builds an unsigned Debug IPA; it must be signed before device installation. The workflow also runs unit tests.
+iOS 17+, Xcode, XcodeGen. Run `swift Scripts/generate-app-icon.swift` and `xcodegen generate` then build the GPTChatExporter scheme. `swift test` tests the platform-neutral packages. GitHub Actions builds an unsigned Debug IPA; it must be signed before device installation. The workflow also runs unit tests.
 
 ## Preview limitations
 Live login and endpoint compatibility require real-device testing; private endpoints are not public supported APIs. Official archive import is independent. Live export does not enumerate the account or fetch attachment bytes. For local archive attachments, only exact exporter-relative paths or unambiguous filename matches are included; missing assets are explicitly recorded. The preview exports standard JSON and optional ZIP; raw JSON, project enumeration, resumable downloads, split files and advanced legacy formats are not implemented yet. A JSON export is not a complete account backup, and hidden reasoning/system messages are deliberately excluded.

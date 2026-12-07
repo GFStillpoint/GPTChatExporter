@@ -115,4 +115,33 @@ final class ExporterTests: XCTestCase {
         let data = Data(#"{"exporter_page_bundle":1,"conversation_id":"demo","pages":[{"messages":[{"id":"a","role":"user","content":"A"},{"id":"b","role":"assistant","content":"Old"}],"page_info":{"has_previous_page":false,"has_next_page":true}},{"messages":[{"id":"b","role":"assistant","content":"New"},{"id":"c","role":"user","content":"C"}],"page_info":{"has_previous_page":true,"has_next_page":false}}]}"#.utf8)
         XCTAssertThrowsError(try ConversationParser.parse(data)) { XCTAssertEqual($0 as? ExportFailure, .partialConversation) }
     }
+
+    func testVisibleContentExcludesToolTrafficButPreservesUserJSON() throws {
+        let envelope = #"{"path":"/Example/link_fixture/action","args":{"data":"synthetic"}}"#
+        let records: [[String: Any]] = [
+            ["id":"u", "role":"user", "content":envelope],
+            ["id":"a", "role":"assistant", "recipient":"example.tool", "content":"internal request"],
+            ["id":"b", "role":"assistant", "content":envelope],
+            ["id":"c", "role":"tool", "content":"large internal result"],
+            ["id":"d", "role":"assistant", "channel":"final", "content":envelope],
+            ["id":"e", "role":"assistant", "content":"{\"status\":\"ok\"}"],
+            ["id":"f", "role":"assistant", "content":"same"],
+            ["id":"g", "role":"assistant", "content":"same"]
+        ]
+        let input = try JSONSerialization.data(withJSONObject: ["id":"demo","messages":records])
+        let c = try ConversationParser.parse(input).conversations[0]
+        XCTAssertEqual(c.messages.map(\.id), ["u","d","e","f","g"])
+        XCTAssertEqual(c.omittedNodes,3)
+        let output = try Exporter.make(conversations:[c],options:ExportOptions())
+        defer { try? FileManager.default.removeItem(at:output.url.deletingLastPathComponent()) }
+        let roundTrip = try ConversationParser.parse(Data(contentsOf:output.url)).conversations[0]
+        XCTAssertEqual(roundTrip.messages.map(\.id), c.messages.map(\.id))
+        XCTAssertGreaterThan(output.byteCount,0)
+    }
+    func testLegacyStandardJSONCleanup() throws {
+        let data = Data(#"{"schema_version":"1.0","attachments":[],"conversations":[{"id":"demo","title":"Demo","omitted_nodes":1,"warnings":[],"messages":[{"id":"u","role":"user","content":"Question","references":[],"attachments":[]},{"id":"t","role":"tool","content":"Result","references":[],"attachments":[]},{"id":"a","role":"assistant","content":"Answer","references":[],"attachments":[]}]}]}"#.utf8)
+        let c = try ConversationParser.parse(data).conversations[0]
+        XCTAssertEqual(c.messages.map(\.id),["u","a"])
+        XCTAssertEqual(c.omittedNodes,2)
+    }
 }

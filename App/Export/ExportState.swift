@@ -48,6 +48,7 @@ final class ExportState: ObservableObject {
     var busy: Bool { phase.busy }
     var hasTask: Bool { phase != .idle }
     var isWeb: Bool { preview != nil }
+    var omittedRecords: Int { conversations.reduce(0) { $0 + $1.omittedNodes } }
     var selectedMessages: Int { conversations.filter { selected.contains($0.id) }.reduce(0) { $0 + $1.messages.count } }
     var knownTotalPages: Int? { actualPages ?? preview?.totalPages }
     var totalIsExact: Bool { actualPages != nil || preview?.exact == true }
@@ -133,7 +134,11 @@ final class ExportState: ObservableObject {
         guard !busy, let preview, conversations.isEmpty else { return }
         pagesLoaded = 1; recordsLoaded = preview.initialRecords
         actualPages = preview.exact ? preview.totalPages : nil
-        let opts = options
+        var opts = options
+        // Web attachment bytes are not supported; do not advertise ZIP or
+        // request unavailable files just because a prior archive had them selected.
+        opts.categories = []
+        options.categories = []
         begin(.reading, browser: session)
         task = Task {
             defer { finish() }
@@ -149,6 +154,7 @@ final class ExportState: ObservableObject {
                 let result = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
                 try Task.checkCancellation()
                 set(result, source: nil)
+                DebugJournal.shared.record(.filterCompleted, count: omittedRecords)
                 if exportAfterReading {
                     try await writeFiles(options: opts)
                 } else { phase = .ready }

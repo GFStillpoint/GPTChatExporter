@@ -8,7 +8,8 @@ public enum ConversationParser {
         let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
         if let document = try? decoder.decode(ExportDocument.self, from: data),
            document.schemaVersion == "1.0" {
-            let valid = document.conversations.filter { !$0.messages.isEmpty && $0.messages.allSatisfy { ["user","assistant","tool"].contains($0.role) } }
+            let imported = document.visibilityPolicy == "visible_transcript_v1" ? document.conversations : document.conversations.map(MessageVisibility.cleanLegacy)
+            let valid = imported.filter { !$0.messages.isEmpty && $0.messages.allSatisfy { ["user","assistant"].contains($0.role) } }
             guard !valid.isEmpty else { throw ExportFailure.noMessages }
             return SourceResult(conversations: valid, rejectedCount: document.conversations.count - valid.count)
         }
@@ -72,7 +73,7 @@ public enum ConversationParser {
             }
         } else { throw ExportFailure.unsupportedFormat }
         guard !messages.isEmpty else { throw ExportFailure.noMessages }
-        if skipped > 0 { warnings.append("Some nodes were hidden, unsupported, or empty; excluded from visible transcript.") }
+        if skipped > 0 { warnings.append("Non-visible, tool, unsupported, or empty records were excluded from the transcript.") }
         return Conversation(id: id, title: title,
             createdAt: number(record["create_time"]), updatedAt: number(record["update_time"]),
             messages: messages, omittedNodes: skipped, warnings: warnings)
@@ -85,11 +86,8 @@ public enum ConversationParser {
     private static func parseMessage(_ raw: [String: Any], fallbackID: String) -> Message? {
         let author = raw["author"] as? [String: Any]
         guard let role = author?["role"] as? String ?? raw["role"] as? String,
-              ["user","assistant","tool"].contains(role) else { return nil }
+              MessageVisibility.isVisible(raw, role: role) else { return nil }
         let meta = raw["metadata"] as? [String: Any] ?? [:]
-        guard meta["is_visually_hidden_from_conversation"] as? Bool != true else { return nil }
-        // Exclude non-public reasoning and tool internals; only visible final content.
-        if let channel = raw["channel"] as? String, channel != "final" { return nil }
         let content = raw["content"] as? [String: Any] ?? [:]
         let type = content["content_type"] as? String ?? "text"
         guard ["text","multimodal_text","code","execution_output"].contains(type) else { return nil }
@@ -123,7 +121,8 @@ public enum ConversationParser {
             }
         }
         let text = pieces.joined(separator: "\n")
-        guard !text.isEmpty || !attachments.isEmpty else { return nil }
+        guard !MessageVisibility.excludesEnvelope(raw, role: role, text: text),
+              !text.isEmpty || !attachments.isEmpty else { return nil }
         return Message(id: mid, role: role, timestamp: number(raw["create_time"] ?? raw["timestamp"]),
                        content: text, references: references, attachments: attachments)
     }

@@ -7,6 +7,7 @@ public struct ExportArtifact: Sendable {
     public let messageCount: Int
     public let missingAttachments: Int
     public let conversationCount: Int
+    public let byteCount: Int64
 }
 
 public typealias AttachmentResolver = @Sendable (Attachment, URL) throws -> Void
@@ -24,7 +25,7 @@ public enum Exporter {
             if !completed { try? FileManager.default.removeItem(at: root) }
             else { try? FileManager.default.removeItem(at: payload) }
         }
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         encoder.keyEncodingStrategy = .convertToSnakeCase
         let base = safeName(conversations.count == 1 ? conversations[0].title : "Conversations")
         let zipRequired = !options.categories.isEmpty || (conversations.count > 1 && !options.merge)
@@ -93,9 +94,10 @@ public enum Exporter {
         } else {
             try FileManager.default.moveItem(at: payload.appendingPathComponent(base + ".json"), to: output)
         }
+        let byteCount = Int64(try output.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         completed = true
         return ExportArtifact(url: output, messageCount: conversations.reduce(0) { $0 + $1.messages.count },
-                              missingAttachments: missing, conversationCount: conversations.count)
+                              missingAttachments: missing, conversationCount: conversations.count, byteCount: byteCount)
     }
 
     private static func safeName(_ name: String) -> String {

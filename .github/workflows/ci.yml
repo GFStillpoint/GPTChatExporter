@@ -21,8 +21,10 @@ jobs:
         run: node --test Tests/WebAdapter/pagination.test.cjs
       - name: Test packages
         run: swift test
-      - name: Generate project
-        run: xcodegen generate
+      - name: Generate project and icon
+        run: |
+          swift Scripts/generate-app-icon.swift
+          xcodegen generate
       - name: Build unsigned development app
         run: |
           set -o pipefail

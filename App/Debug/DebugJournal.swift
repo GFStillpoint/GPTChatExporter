@@ -8,7 +8,7 @@ final class DebugJournal {
         case pageFinished, navigationFailed, processTerminated, webRequested, webResponse
         case importStarted, importCompleted, exportStarted, exportCompleted, failed, cancelled
         case shareRequested, sharePresented, shareDismissed
-        case preflight, parsingStarted, writingStarted, packagingStarted, taskMinimized, taskRestored
+        case preflight, parsingStarted, filterCompleted, writingStarted, packagingStarted, taskMinimized, taskRestored
     }
     struct Event: Codable {
         let kind: Kind

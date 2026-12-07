@@ -50,10 +50,11 @@ public struct Conversation: Codable, Sendable, Identifiable {
 
 public struct ExportDocument: Codable, Sendable {
     public let schemaVersion: String
+    public let visibilityPolicy: String?
     public let conversations: [Conversation]
     public let attachments: [Attachment]
     public init(conversations: [Conversation], attachments: [Attachment] = []) {
-        self.schemaVersion = "1.0"; self.conversations = conversations; self.attachments = attachments
+        self.schemaVersion = "1.0"; self.visibilityPolicy = "visible_transcript_v1"; self.conversations = conversations; self.attachments = attachments
     }
 }
 

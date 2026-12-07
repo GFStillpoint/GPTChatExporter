@@ -95,3 +95,17 @@
 "rateLimited" = "服务器限制请求频率，请稍后再试。";
 "requestTimeout" = "读取历史分页超时，请检查网络后重试。";
 "serverUnavailable" = "服务器暂时不可用，请稍后重试。";
+
+"New export" = "新建导出";
+"Replace current task?" = "替换当前任务？";
+"Save any existing result before replacing the task." = "请先保存已有导出结果。";
+"Cancel" = "取消";
+"Source records" = "源记录数";
+"Visible messages" = "可见消息";
+"Preflight reads metadata only. History is fetched after confirmation." = "预检只读取已加载的元数据，确认后才获取历史。";
+"Keep this conversation open while reading history." = "读取历史期间请保持当前对话打开。";
+"Visible transcript only; internal tool requests and results are excluded." = "仅保留可见对话，排除内部工具请求及返回值。";
+"Advanced" = "高级选项";
+"File size" = "文件大小";
+"Excluded source records" = "已排除源记录";
+"Retry" = "重试";

@@ -95,3 +95,17 @@
 "rateLimited" = "The server has rate-limited requests. Retry later.";
 "requestTimeout" = "The page request timed out. Check the network and retry.";
 "serverUnavailable" = "Server temporarily unavailable. Retry later.";
+
+"New export" = "New export";
+"Replace current task?" = "Replace current task?";
+"Save any existing result before replacing the task." = "Save any existing result before replacing the task.";
+"Cancel" = "Cancel";
+"Source records" = "Source records";
+"Visible messages" = "Visible messages";
+"Preflight reads metadata only. History is fetched after confirmation." = "Preflight reads metadata only. History is fetched after confirmation.";
+"Keep this conversation open while reading history." = "Keep this conversation open while reading history.";
+"Visible transcript only; internal tool requests and results are excluded." = "Visible transcript only; internal tool requests and results are excluded.";
+"Advanced" = "Advanced";
+"File size" = "File size";
+"Excluded source records" = "Excluded source records";
+"Retry" = "Retry";
