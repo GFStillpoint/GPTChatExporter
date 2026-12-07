@@ -1,0 +1,42 @@
+name: Build and test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          brew install xcodegen
+      - name: Test packages
+        run: swift test
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build unsigned development app
+        run: |
+          set -o pipefail
+          xcodebuild -project GPTChatExporter.xcodeproj -scheme GPTChatExporter -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee build-log.txt
+          mkdir -p build/Payload
+          cp -R build/Build/Products/Debug-iphoneos/GPTChatExporter.app build/Payload/
+          cd build
+          zip -qry GPTChatExporter-unsigned-debug.ipa Payload
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: unsigned-debug-ipa
+          path: build/GPTChatExporter-unsigned-debug.ipa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build-log.txt
+          if-no-files-found: ignore

@@ -1,0 +1,37 @@
+name: GPTChatExporter
+options:
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  ExporterKit:
+    path: .
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  GPTChatExporter:
+    type: application
+    platform: iOS
+    sources:
+      - App
+    dependencies:
+      - package: ExporterKit
+        product: ConversationCore
+      - package: ExporterKit
+        product: ArchiveSource
+      - package: ExporterKit
+        product: ExportEngine
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.gptchatexporter.app
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: GPTChatExporter
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+schemes:
+  GPTChatExporter:
+    build:
+      targets:
+        GPTChatExporter: all

@@ -1,0 +1,9 @@
+# Architecture
+
+Composition: SwiftUI RootView → ExportState (task orchestration) → ConversationCore (contracts / parser), ArchiveSource (read-only local inputs), ExportEngine (format/packaging). BrowserSession owns WebKit and is isolated from the core. No module except BrowserSession uses WebKit. Local archive resolution is injected as a closure; ExportEngine never accesses network. DebugJournal accepts a closed set of enum events, bounded integer counts/status, and elapsed seconds. It never accepts arbitrary strings or payloads.
+
+All input conversion funnels through ConversationParser; export uses one Exporter pipeline for single/multiple/merged selections. Source data are untrusted. No archive-controlled paths are extracted, and source size limits are explicit. Use official ZIP or JSON independently of browser sessions.
+
+Roadmap/verification: physical login tests; authorized data-source interface compatibility; attachment reference fidelity; batch/project catalog support where authorized; improve streaming, cancellation during compression, cleanup after process death, localization, split output, recovery and schema validation. No claims of full remote history verification; the current implementation checks local structural integrity only. No raw export until credential/hidden-field policy is settled.
+
+Upstream research: https://github.com/pionxzh/chatgpt-exporter (data tree vocabulary, no code copied); https://github.com/unixwzrd/LogGPT (archive design, no code copied); https://github.com/weichsel/ZIPFoundation (linked dependency, MIT); https://github.com/yonaskolb/XcodeGen (build tool, MIT). Apple's WebKit and SwiftUI are system frameworks. All samples are synthetic.

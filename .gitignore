@@ -1,0 +1,15 @@
+# Build and local secrets
+.build/
+.swiftpm/
+DerivedData/
+build/
+*.xcodeproj/
+*.xcuserdata/
+*.ipa
+*.p12
+*.mobileprovision
+*.xcarchive
+.env
+.env.*
+debug-*.json
+local-data/
