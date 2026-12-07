@@ -1,4 +1,5 @@
 import Foundation
+import ConversationCore
 
 @MainActor
 final class DebugJournal {
@@ -12,6 +13,10 @@ final class DebugJournal {
         let secondsSinceLaunch: Int
         let status: Int?
         let count: Int?
+        let failure: ExportFailureCode?
+    }
+    enum ExportFailureCode: String, Codable {
+        case invalidJSON, unsupportedFormat, missingCurrentNode, brokenTree, noMessages, inputTooLarge, noSelection, noConversation, notAuthorized, invalidResponse, storageFailure, archiveMissing, ambiguousArchive, attachmentUnavailable, other
     }
     struct Report: Codable {
         let schemaVersion: Int
@@ -21,10 +26,10 @@ final class DebugJournal {
     }
     private let start = Date()
     private var events: [Event] = []
-    func record(_ kind: Kind, status: Int? = nil, count: Int? = nil) {
+    func record(_ kind: Kind, status: Int? = nil, count: Int? = nil, failure: ExportFailure? = nil) {
         #if DEBUG
         events.append(Event(kind: kind, secondsSinceLaunch: max(0, Int(Date().timeIntervalSince(start))),
-                            status: status, count: count))
+                            status: status, count: count, failure: kind == .failed ? failure.flatMap { ExportFailureCode(rawValue: $0.rawValue) } ?? .other : nil))
         if events.count > 500 { events.removeFirst(events.count - 500) }
         #endif
     }
