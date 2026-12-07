@@ -109,3 +109,17 @@
 "File size" = "文件大小";
 "Excluded source records" = "已排除源记录";
 "Retry" = "重试";
+
+"Saved to Files" = "已保存到文件";
+"Ready to save" = "等待保存";
+"Enable web export?" = "启用网页导出？";
+"Enable authorized web export in Settings, then reopen the conversation." = "请在设置中启用已获授权的网页导出，再重新打开对话。";
+"Discard unsaved result?" = "丢弃尚未保存的结果？";
+"Could not open the selected file." = "无法打开所选文件。";
+"Could not save the file." = "无法保存文件。";
+"Stop this task?" = "停止当前任务？";
+"Continue task" = "继续任务";
+"Unread history will not be exported." = "尚未读取的历史不会被导出。";
+"Save another copy" = "另存一份";
+"Save to Files" = "保存到文件";
+"Share" = "分享";

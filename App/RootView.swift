@@ -18,40 +18,48 @@ struct RootView: View {
     @State private var replacement: Replacement = .web
     @State private var confirmReplace = false
     @State private var newAfterDismiss = false
+    @State private var showEnableWeb = false
+    @State private var confirmClear = false
+    @State private var importError = false
 
     var body: some View {
         NavigationStack {
             BrowserView(session: browser)
                 .allowsHitTesting(!state.holdsBrowser)
                 .safeAreaInset(edge: .bottom) {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 0) {
                         if state.hasTask && !showExport {
                             Button {
                                 showExport = true
                                 DebugJournal.shared.record(.taskRestored)
                             } label: {
-                                HStack(spacing: 10) {
+                                HStack(spacing: 12) {
                                     if state.busy { ProgressView().controlSize(.small) }
                                     else { Image(systemName: state.phase == .completed ? "checkmark.circle" : state.phase == .failed ? "exclamationmark.circle" : "doc.text") }
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(L10n.text(state.phase.label)).font(.subheadline.weight(.medium))
-                                        if state.pagesLoaded > 0 { Text(pageSummary).font(.caption).foregroundStyle(.secondary) }
+                                        Text(state.taskTitle).font(.subheadline.weight(.medium)).lineLimit(1)
+                                        Text(taskSummary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                     Spacer()
-                                    Image(systemName: "chevron.up").font(.caption)
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                            }.buttonStyle(.plain).padding(10).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                                    Image(systemName: "chevron.up").font(.caption).foregroundStyle(.secondary)
+                                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+                            }.buttonStyle(.plain)
+                            if state.busy, let fraction = state.pageFraction, state.phase == .reading {
+                                ProgressView(value: fraction).padding(.bottom, 6)
+                            }
+                            if !state.busy { Divider() }
                         }
-                        HStack {
-                            Button { requestNew(.local) } label: { Label("Import", systemImage: "folder") }.disabled(state.busy)
-                            Spacer()
-                            Button {
-                                requestNew(.web)
-                            } label: { Label(state.hasTask ? L10n.text("New export") : L10n.text("Export"), systemImage: "square.and.arrow.up") }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(state.busy || !(experimentalWeb && browser.hasConversation))
+                        if !state.busy {
+                            HStack {
+                                Button { requestNew(.local) } label: { Label(L10n.text("Import"), systemImage: "folder") }
+                                Spacer()
+                                Button { requestNew(.web) } label: {
+                                    Label(L10n.text(state.hasTask ? "New export" : "Export"), systemImage: "square.and.arrow.down")
+                                }.buttonStyle(.borderedProminent)
+                                .disabled(!browser.hasConversation)
+                            }.padding(.vertical, 8)
                         }
-                    }.padding(.horizontal, 16).padding(.vertical, 8).background(.bar)
+                    }.padding(.horizontal, 16).background(.bar)
                 }
                 .navigationTitle("GPTChatExporter")
                 .navigationBarTitleDisplayMode(.inline)
@@ -65,10 +73,9 @@ struct RootView: View {
                         Menu {
                             Button("Home", systemImage: "house") { browser.home() }.disabled(state.holdsBrowser)
                             Button("Settings", systemImage: "gear") { showSettings = true }.disabled(state.busy)
-                            Button("New export", systemImage: "plus.circle") {
-                                requestNew(.web)
-                            }.disabled(state.busy || !(experimentalWeb && browser.hasConversation))
-                            Button("Clear temporary data", systemImage: "trash") { state.clear() }.disabled(state.busy)
+                            Button("Clear temporary data", systemImage: "trash") {
+                                if state.needsReplacementConfirmation { confirmClear = true } else { state.clear() }
+                            }.disabled(!state.canReplace)
                             #if DEBUG
                             Button("Export diagnostics", systemImage: "ladybug") {
                                 prepareDebugShare()
@@ -79,7 +86,10 @@ struct RootView: View {
                 }
         }
         .fileImporter(isPresented: $showImport, allowedContentTypes: [.json, .zip]) { result in
-            if case let .success(url) = result { showExport = true; state.importFile(url) }
+            switch result {
+            case .success(let url): state.importFile(url); showExport = true
+            case .failure(let error): if (error as NSError).code != NSUserCancelledError { importError = true }
+            }
         }
         .sheet(isPresented: $showExport, onDismiss: {
             if state.busy { DebugJournal.shared.record(.taskMinimized) }
@@ -122,13 +132,25 @@ struct RootView: View {
             Button(L10n.text(replacement == .web ? "New export" : "Import"), role: .destructive) { openReplacement() }
             Button(L10n.text("Cancel"), role: .cancel) {}
         } message: { Text(L10n.text("Save any existing result before replacing the task.")) }
+        .alert(L10n.text("Enable web export?"), isPresented: $showEnableWeb) {
+            Button(L10n.text("Settings")) { showSettings = true }
+            Button(L10n.text("Cancel"), role: .cancel) {}
+        } message: { Text(L10n.text("Enable authorized web export in Settings, then reopen the conversation.")) }
+        .alert(L10n.text("Discard unsaved result?"), isPresented: $confirmClear) {
+            Button(L10n.text("Clear temporary data"), role: .destructive) { state.clear() }
+            Button(L10n.text("Cancel"), role: .cancel) {}
+        }
+        .alert(L10n.text("Could not open the selected file."), isPresented: $importError) {
+            Button(L10n.text("Done"), role: .cancel) {}
+        }
         .environment(\.locale, Locale(identifier: interfaceLanguage))
     }
 
     private func requestNew(_ kind: Replacement) {
-        guard !state.busy else { return }
+        guard state.canReplace else { return }
+        if kind == .web && !experimentalWeb { showEnableWeb = true; return }
         replacement = kind
-        if state.hasTask { confirmReplace = true } else { openReplacement() }
+        if state.needsReplacementConfirmation { confirmReplace = true } else { openReplacement() }
     }
 
     private func openReplacement() {
@@ -155,6 +177,15 @@ struct RootView: View {
             DebugJournal.shared.record(.failed, failure: .storageFailure)
             showDebugError = true
         }
+    }
+
+    private var taskSummary: String {
+        if state.savedToFiles { return L10n.text("Saved to Files") }
+        if state.phase == .reading { return pageSummary }
+        if state.phase == .completed, let result = state.artifact {
+            return L10n.text("Ready to save") + " · " + ByteCountFormatter.string(fromByteCount: result.byteCount, countStyle: .file)
+        }
+        return L10n.text(state.phase.label)
     }
 
     private var pageSummary: String {

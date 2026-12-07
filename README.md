@@ -1,6 +1,6 @@
 # GPTChatExporter
 
-Native, local-first iOS conversation export utility. Development preview (0.1.6); no signed binary is supplied. Download the unsigned Debug IPA from the latest successful Actions run.
+Native, local-first iOS conversation export utility. Development preview (0.1.7); no signed binary is supplied. Download the unsigned Debug IPA from [GitHub Releases](https://github.com/GFStillpoint/GPTChatExporter/releases).
 
 ## Use
 - Open ChatGPT in the embedded WebKit browser. Authentication is managed by the website.
@@ -11,6 +11,8 @@ Native, local-first iOS conversation export utility. Development preview (0.1.6)
 - Export first checks the current conversation without fetching earlier pages. Choose Start export or Scan full history first. The scan reuses the results, reports exact totals only when established, and the task may be minimized within the app. While web history is being read, keep the current page open; iOS background suspension is not supported. Errors retain their stage and counts; retry begins from the initial page unless a complete scan is already available.
 
 - The default visible transcript excludes internal tool calls and tool output. Legacy exports are cleaned using a conservative connector-envelope signature; visible final replies and user code are kept. JSON is compact; results report file size. The app icon uses the approved monochrome AI-and-dialogue artwork in Design/AppIcon.jpg, converted to an opaque 1024 px PNG during build. The development artwork source is a reduced-resolution copy.
+
+- The task sheet can expand from medium to large, and the browser toolbar shows one task entry while busy. Save to Files uses the native document picker; sharing is separate. Successful saves are acknowledged, and only unsaved artifacts require replacement confirmation.
 
 ## Build
 iOS 17+, Xcode, XcodeGen. Run `swift Scripts/generate-app-icon.swift` and `xcodegen generate` then build the GPTChatExporter scheme. `swift test` tests the platform-neutral packages. GitHub Actions builds an unsigned Debug IPA; it must be signed before device installation. The workflow also runs unit tests.

@@ -109,3 +109,17 @@
 "File size" = "File size";
 "Excluded source records" = "Excluded source records";
 "Retry" = "Retry";
+
+"Saved to Files" = "Saved to Files";
+"Ready to save" = "Ready to save";
+"Enable web export?" = "Enable web export?";
+"Enable authorized web export in Settings, then reopen the conversation." = "Enable authorized web export in Settings, then reopen the conversation.";
+"Discard unsaved result?" = "Discard unsaved result?";
+"Could not open the selected file." = "Could not open the selected file.";
+"Could not save the file." = "Could not save the file.";
+"Stop this task?" = "Stop this task?";
+"Continue task" = "Continue task";
+"Unread history will not be exported." = "Unread history will not be exported.";
+"Save another copy" = "Save another copy";
+"Save to Files" = "Save to Files";
+"Share" = "Share";

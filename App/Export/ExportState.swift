@@ -31,6 +31,8 @@ final class ExportState: ObservableObject {
     @Published var selected = Set<String>()
     @Published var options = ExportOptions()
     @Published private(set) var artifact: ExportArtifact?
+    @Published private(set) var savedToFiles = false
+    @Published var saveInProgress = false
     @Published var notice: String?
     @Published private(set) var rejected = 0
     @Published private(set) var pagesLoaded = 0
@@ -47,8 +49,11 @@ final class ExportState: ObservableObject {
     private weak var activeBrowser: BrowserSession?
     var busy: Bool { phase.busy }
     var hasTask: Bool { phase != .idle }
+    var needsReplacementConfirmation: Bool { artifact != nil && !savedToFiles }
+    var canReplace: Bool { !busy && !saveInProgress }
+    var taskTitle: String { preview?.title ?? (conversations.count == 1 ? conversations[0].title : L10n.text("Export")) }
     var isWeb: Bool { preview != nil }
-    var omittedRecords: Int { conversations.reduce(0) { $0 + $1.omittedNodes } }
+    var omittedRecords: Int { conversations.filter { selected.contains($0.id) }.reduce(0) { $0 + $1.omittedNodes } }
     var selectedMessages: Int { conversations.filter { selected.contains($0.id) }.reduce(0) { $0 + $1.messages.count } }
     var knownTotalPages: Int? { actualPages ?? preview?.totalPages }
     var totalIsExact: Bool { actualPages != nil || preview?.exact == true }
@@ -175,7 +180,7 @@ final class ExportState: ObservableObject {
         let values = conversations.filter { selected.contains($0.id) }
         guard !values.isEmpty else { throw ExportFailure.noSelection }
         if let artifact { try? FileManager.default.removeItem(at: artifact.url.deletingLastPathComponent()) }
-        artifact = nil; phase = .writing; groupsDone = 0; groupsTotal = opts.merge ? 1 : values.count
+        artifact = nil; savedToFiles = false; phase = .writing; groupsDone = 0; groupsTotal = opts.merge ? 1 : values.count
         DebugJournal.shared.record(.exportStarted, count: values.count)
         DebugJournal.shared.record(.writingStarted)
         let resolver: AttachmentResolver?
@@ -203,11 +208,16 @@ final class ExportState: ObservableObject {
         artifact = result; phase = .completed
         DebugJournal.shared.record(.exportCompleted, count: result.messageCount)
     }
+    func markSaved() {
+        guard artifact != nil else { return }
+        savedToFiles = true
+        DebugJournal.shared.record(.fileSaved)
+    }
     func clear() {
-        guard !busy else { return }
+        guard canReplace else { return }
         if let localCopy { try? FileManager.default.removeItem(at: localCopy.deletingLastPathComponent()) }
         if let artifact { try? FileManager.default.removeItem(at: artifact.url.deletingLastPathComponent()) }
-        localCopy = nil; sourceURL = nil; artifact = nil; conversations = []; selected = []; rejected = 0
+        localCopy = nil; sourceURL = nil; artifact = nil; savedToFiles = false; conversations = []; selected = []; rejected = 0
         preview = nil; pagesLoaded = 0; recordsLoaded = 0; actualPages = nil; groupsDone = 0; groupsTotal = 0
         startedAt = nil; notice = nil; failedStage = nil; phase = .idle
     }

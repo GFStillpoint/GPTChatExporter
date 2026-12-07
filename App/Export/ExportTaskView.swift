@@ -10,6 +10,9 @@ struct ExportTaskView: View {
     let onNew: () -> Void
     @State private var search = ""
     @State private var showDetails = false
+    @State private var saveRequest: SaveRequest?
+    @State private var saveError = false
+    @State private var confirmCancel = false
 
     private func t(_ key: String) -> String { L10n.text(key) }
     private var pageSummary: String {
@@ -30,6 +33,7 @@ struct ExportTaskView: View {
                     header
                     if state.busy { progressSection }
                     if state.phase == .failed || state.phase == .cancelled { failureSection }
+                    if state.phase == .ready, let notice = state.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                     if !state.busy && !isFinished { configuration }
                     if isFinished { resultSection }
                 }.padding(20)
@@ -40,18 +44,30 @@ struct ExportTaskView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button { onClose() } label: {
-                        Label(t(state.busy ? "Minimize" : "Done"), systemImage: state.busy ? "chevron.down" : "xmark")
-                            .labelStyle(.iconOnly)
+                        Text(t(state.busy ? "Minimize" : "Done"))
                     }.accessibilityLabel(t(state.busy ? "Minimize" : "Done"))
                 }
             }
-        }.presentationDetents([.large]).presentationDragIndicator(.visible)
+        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        .sheet(item: $saveRequest, onDismiss: { state.saveInProgress = false }) { request in
+            FileSavePicker(url: request.url) { saved in
+                if saved { state.markSaved() }
+                saveRequest = nil
+            }
+        }
+        .alert(t("Could not save the file."), isPresented: $saveError) {
+            Button(t("Done"), role: .cancel) {}
+        }
+        .confirmationDialog(t("Stop this task?"), isPresented: $confirmCancel, titleVisibility: .visible) {
+            Button(t("Cancel task"), role: .destructive) { state.cancel() }
+            Button(t("Continue task"), role: .cancel) {}
+        } message: { Text(t("Unread history will not be exported.")) }
     }
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(state.preview?.title ?? (state.conversations.count == 1 ? state.conversations[0].title : t("Export")))
+            Text(state.taskTitle)
                 .font(.title3.weight(.semibold)).lineLimit(2)
-            Label(t(state.cancelling ? "Cancelling…" : state.phase.label),
+            Label(t(state.savedToFiles ? "Saved to Files" : state.cancelling ? "Cancelling…" : state.phase.label),
                   systemImage: isFinished ? "checkmark.circle.fill" : state.phase == .failed ? "exclamationmark.circle" : "doc.text")
                 .font(.subheadline).foregroundStyle(isFinished ? Color.green : state.phase == .failed ? Color.red : Color.secondary)
             if state.preview != nil {
@@ -138,8 +154,8 @@ struct ExportTaskView: View {
                                     if value { state.options.categories.insert(category) } else { state.options.categories.remove(category) }
                                 }))
                         }
-                        if state.conversations.count > 1 { Toggle(t("Merge selected chats"), isOn: $state.options.merge) }
-                    }
+                        }
+                    if state.conversations.count > 1 { Toggle(t("Merge selected chats"), isOn: $state.options.merge) }
                 }
                 if state.isWeb && state.conversations.isEmpty && !state.totalIsExact {
                     DisclosureGroup(t("Advanced"), isExpanded: $showDetails) {
@@ -166,16 +182,25 @@ struct ExportTaskView: View {
     @ViewBuilder private var actions: some View {
         if state.busy {
             HStack {
-                Button(t("Cancel task"), role: .destructive) { state.cancel() }.buttonStyle(.bordered).disabled(state.cancelling)
+                Button(t("Cancel task"), role: .destructive) { confirmCancel = true }.buttonStyle(.bordered).disabled(state.cancelling)
                 Spacer()
                 Button(t("Minimize")) { onClose() }.buttonStyle(.borderedProminent)
             }
         } else if let result = state.artifact, isFinished {
             VStack(spacing: 8) {
-                ShareLink(item: result.url) {
-                    Label(t("Save or share file"), systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+                Button {
+                    guard FileManager.default.fileExists(atPath: result.url.path) else { saveError = true; return }
+                    state.saveInProgress = true
+                    saveRequest = SaveRequest(url: result.url)
+                } label: {
+                    Label(t(state.savedToFiles ? "Save another copy" : "Save to Files"), systemImage: "folder")
+                        .frame(maxWidth: .infinity)
                 }.buttonStyle(.borderedProminent).controlSize(.large)
-                if experimentalWeb && browser.hasConversation { Button(t("New export"), action: onNew).font(.footnote) }
+                HStack {
+                    ShareLink(item: result.url) { Label(t("Share"), systemImage: "square.and.arrow.up") }
+                    Spacer()
+                    if experimentalWeb && browser.hasConversation { Button(t("New export"), action: onNew) }
+                }.font(.subheadline)
             }
         } else if canStart {
             Button {
