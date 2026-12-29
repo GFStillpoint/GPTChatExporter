@@ -33,6 +33,9 @@ if [ "$1" = install ]; then
   mkdir -p "$data"
   rm -f "$data/begin" "$data/test-state"
   xcrun simctl ui "$device" appearance light
+  # Give SpringBoard time to display the newly installed icon before first launch.
+  sleep 2
+  xcrun simctl io "$device" screenshot --type=png screens/home.png || echo 'Home Screen preview unavailable'
   xcrun simctl launch --terminate-running-process "$device" "$bundle" -offlineExportTest -experimentalWeb YES -interfaceLanguage zh-Hans
   exit 0
 fi

@@ -124,4 +124,4 @@ jobs:
           fi
           gh release create "v$version" "dist/GPTChatExporter-v$version-debug.ipa" dist/SHA256SUMS.txt Design/AppIcon.png \
             --target "$GITHUB_SHA" --title "GPTChatExporter v$version" --prerelease \
-            --notes "Native iOS preview. Inline progress, simplified file actions, paced page reads, ordered per-page parsing, archive checks and original icon. Unsigned Debug IPA. Sign before installing. Current-chat export remains experimental and authorization-dependent."
+            --notes "New indigo Home Screen icon with two quotation marks. The in-app interface and export behavior are unchanged from v0.3.0. Unsigned Debug IPA. Sign before installing. Current-chat export remains experimental and authorization-dependent."

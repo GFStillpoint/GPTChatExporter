@@ -1,6 +1,6 @@
 # GPTChatExporter
 
-A native iPhone and iPad utility for saving a visible ChatGPT conversation as JSON. Version 0.3.0 is an [unsigned development preview](https://github.com/GFStillpoint/GPTChatExporter/releases). Sign the IPA before installing it. Version 0.2.0 remains available.
+A native iPhone and iPad utility for saving a visible ChatGPT conversation as JSON. Version 0.3.1 introduces a new indigo Home Screen icon with two quotation marks. The in-app interface and export behavior are unchanged from 0.3.0. Sign the [unsigned development preview](https://github.com/GFStillpoint/GPTChatExporter/releases) before installing it.
 
 ## Export a conversation
 

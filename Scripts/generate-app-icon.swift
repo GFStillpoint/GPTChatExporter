@@ -3,7 +3,7 @@ import AppKit
 import CoreGraphics
 import ImageIO
 
-// Use the approved AI-and-dialogue artwork, not a second drawn symbol.
+// Use the full square artwork. iOS applies the Home Screen mask.
 // The artwork is kept outside the app target, so only the compiled icon ships.
 let size = 1024
 let source = URL(fileURLWithPath: "Design/AppIcon.png")
