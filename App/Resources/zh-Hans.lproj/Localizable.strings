@@ -79,7 +79,6 @@
 "%lld / about %lld pages" = "%lld / 预计 %lld 页";
 "%lld pages · total unknown" = "已读取 %lld 页 · 总页数未知";
 "Estimated progress" = "预计进度";
-"Total pages are not provided by the website." = "网页未提供总页数，将显示已读取页数。";
 "%lld / %lld files" = "%lld / %lld 个文件";
 "Elapsed" = "已用时";
 "Stopped at" = "中止阶段";
@@ -87,10 +86,7 @@
 "File format" = "文件格式";
 "Web attachment bytes are not available in this version." = "当前版本暂不能下载网页附件内容。";
 "Start export" = "开始导出";
-"Scan full history first" = "先扫描完整历史";
-"Scan reads history once, then reuses it when exporting." = "扫描会读取全部历史，导出时复用扫描结果，无需重复读取。";
 "Check again" = "重新检查";
-"Minimize" = "收起";
 "Cancelling…" = "正在取消…";
 "rateLimited" = "服务器限制请求频率，请稍后再试。";
 "requestTimeout" = "读取历史分页超时，请检查网络后重试。";
@@ -102,8 +98,6 @@
 "Cancel" = "取消";
 "Source records" = "源记录数";
 "Visible messages" = "可见消息";
-"Preflight reads metadata only. History is fetched after confirmation." = "预检只读取已加载的元数据，确认后才获取历史。";
-"Keep this conversation open while reading history." = "读取历史期间请保持当前对话打开。";
 "Visible transcript only; internal tool requests and results are excluded." = "仅保留可见对话，排除内部工具请求及返回值。";
 "Advanced" = "高级选项";
 "File size" = "文件大小";
@@ -131,3 +125,13 @@
 "Rename file" = "重命名文件";
 "File name" = "文件名称";
 "Unsupported visible records" = "未支持的可见记录";
+"Export current chat" = "导出当前对话";
+"Import backup" = "导入备份";
+"Read %lld pages" = "已读取 %lld 页";
+"Export details" = "导出详情";
+"Choose chats" = "选择对话";
+"First and last messages" = "首尾消息";
+"Close" = "关闭";
+"Attachment names only" = "仅记录文件名的附件";
+"invalidArchive" = "压缩包内容与校验值不符，请重新导入原始备份。";
+"staleConversation" = "对话内容正在更新。请等待回复结束，刷新网页后再导出。";

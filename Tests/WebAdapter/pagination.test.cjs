@@ -14,11 +14,21 @@ function env(replies){
     calls.push(req);
     const data=replies.shift();
     if(!data)throw Error('unexpected request');
+    if (typeof data==='function') return await data(req);
     return new Response(JSON.stringify(data.body||data),{status:data.status||200,headers:{'content-type':'application/json'}});
   }};
   vm.runInNewContext(script,{window,location:{origin:'https://chatgpt.com',href:'https://chatgpt.com/c/'+ID,pathname:'/c/'+ID},
     URL,Request,Response,TextDecoder,AbortController,setTimeout,clearTimeout});
-  return {window,calls,adapter:window.__gptExporterCapture};
+  const adapter=window.__gptExporterCapture;
+  const batches=[];
+  return {window,calls,batches,adapter:{
+    ...adapter,
+    start(...args){const r=adapter.start(...args);batches.length=0;if(r.text)batches.push(r);return r;},
+    async step(...args){const r=await adapter.step(...args);if(r.text)batches.push(r);return r;}
+  }};
+}
+function chronological(e){
+  return e.batches.slice().reverse().flatMap(b=>JSON.parse(b.text).messages.map(m=>m.id));
 }
 async function begin(e){
   await e.window.fetch(base,{headers:{'X-Test-Context':'fixture'}});
@@ -34,7 +44,7 @@ test('three disjoint cursor-linked pages, chronological order, no requests befor
  let r=await begin(e);assert.equal(r.status,206);assert.equal(e.calls.length,1);
  r=await e.adapter.step(ID);assert.equal(r.status,206);assert.equal(r.pages,2);
  r=await e.adapter.step(ID);assert.equal(r.status,200);assert.equal(r.pages,3);
- assert.deepEqual(JSON.parse(r.text).messages.map(x=>x.id),['a','b','c','d','e','f']);
+ assert.deepEqual(chronological(e),['a','b','c','d','e','f']);
  assert.equal(new URL(e.calls[1].url).searchParams.get('before'),'e');
  assert.equal(new URL(e.calls[2].url).searchParams.get('before'),'c');
  assert.equal(e.calls[1].headers.get('X-Test-Context'),'fixture');
@@ -42,7 +52,7 @@ test('three disjoint cursor-linked pages, chronological order, no requests befor
 test('identical overlap deduplicates',async()=>{
  const e=env([page(['b','c'],true,false,'b'),page(['a','b'],false,true,'a')]);
  await begin(e);const r=await e.adapter.step(ID);assert.equal(r.status,200);
- assert.deepEqual(JSON.parse(r.text).messages.map(x=>x.id),['a','b','c']);
+ assert.deepEqual(chronological(e),['a','b','c']);
 });
 test('authorization or rate limit does not retry',async()=>{
  for(const code of [401,403,429]){
@@ -85,9 +95,10 @@ test('explicit transient retry resumes validated pages without re-reading them',
  const e=env([page(['e'],true,false,'e'),page(['c','d'],true,true,'c'),{status:503,body:{}},page(['a','b'],false,true,'a')]);
  await begin(e);assert.equal((await e.adapter.step(ID)).pages,2);
  const failure=await e.adapter.step(ID);assert.equal(failure.status,503);assert.equal(failure.pages,2);
- const resumed=e.adapter.start(ID,true);assert.equal(resumed.pages,2);assert.equal(resumed.status,206);
+ const resumed=e.adapter.start(ID,true);assert.equal(resumed.pages,1);assert.equal(resumed.status,206);
+ assert.equal((await e.adapter.step(ID)).pages,2);assert.equal(e.calls.length,3);
  const done=await e.adapter.step(ID);assert.equal(done.status,200);
- assert.deepEqual(JSON.parse(done.text).messages.map(x=>x.id),['a','b','c','d','e']);
+ assert.deepEqual(chronological(e),['a','b','c','d','e']);
  assert.equal(e.calls.length,4);
 });
 test('rate limit discards checkpoint and does not automatically retry',async()=>{
@@ -95,4 +106,60 @@ test('rate limit discards checkpoint and does not automatically retry',async()=>
  await begin(e);await e.adapter.step(ID);assert.equal((await e.adapter.step(ID)).status,429);
  assert.equal(e.calls.length,3);
  assert.equal(e.adapter.start(ID,true).pages,1);
+});
+
+test('new detail for same conversation invalidates stale snapshot immediately',async()=>{
+ let resolve;
+ const e=env([page(['a'],false,false,'a'),()=>new Promise(r=>resolve=r)]);
+ await begin(e);
+ const old=e.adapter.preview(ID);
+ const next=e.window.fetch(base);
+ assert.equal(e.adapter.valid(ID, old.revision),false);
+ assert.equal(e.adapter.start(ID,false,old.revision).status,412);
+ assert.equal(e.adapter.preview(ID).status,0);
+ resolve(new Response(JSON.stringify(page(['a','b'],false,false,'a')),{headers:{'Content-Type':'application/json'}}));
+ await next;
+ for(let i=0;i<50 && !e.adapter.preview(ID).count;i++)await new Promise(r=>setTimeout(r,2));
+ assert.equal(e.adapter.start(ID).count,2);
+});
+test('pending send makes old captured messages unavailable',async()=>{
+ for(const path of ['conversation','f/conversation']){
+  const e=env([page(['a'],false,false,'a'),{}]);await begin(e);
+  await e.window.fetch('https://chatgpt.com/backend-api/'+path,{method:'POST',body:'test'});
+  assert.equal(e.adapter.preview(ID).status,412);
+  assert.equal(e.adapter.start(ID).status,412);
+ }
+});
+test('overlap may span chunks and each message crosses the bridge once',async()=>{
+ const e=env([page(['d','e'],true,false,'d'),page(['c','d'],true,true,'c'),page(['a','b','c','d'],false,true,'a')]);
+ await begin(e);await e.adapter.step(ID);const r=await e.adapter.step(ID);
+ assert.equal(r.status,200);assert.deepEqual(chronological(e),['a','b','c','d','e']);
+ assert.deepEqual(e.batches.map(b=>b.count),[2,3,5]);
+ assert.deepEqual(e.batches.map(b=>JSON.parse(b.text).messages.length),[2,1,2]);
+});
+for(const older of [['a','c','b'],['a','b','d'],['a','b','d','c']])
+ test('reject inconsistent order '+older.join(' '), async()=>{
+  const e=env([page(['c','d','e'],true,false,'c'),page(older,false,true,'a')]);
+  await begin(e);assert.equal((await e.adapter.step(ID)).status,422);
+ });
+test('payload mismatch fails closed',async()=>{
+ const older=page(['a','b'],false,true,'a');older.messages[1].content.parts=['edited'];
+ const e=env([page(['b','c'],true,false,'b'),older]);await begin(e);
+ assert.equal((await e.adapter.step(ID)).status,422);
+});
+test('large export maintains chronological order without a final full payload',async()=>{
+ const makePage=n=>page(Array.from({length:44},(_,i)=>String(n*44+i)),n>0,n<14,String(n));
+ const e=env(Array.from({length:15},(_,i)=>makePage(14-i)));
+ let response=await begin(e);
+ while(response.status===206)response=await e.adapter.step(ID);
+ assert.equal(response.status,200);assert.equal(response.count,660);
+ assert.equal(e.calls.length,15);assert.equal(e.batches.length,15);
+ assert.deepEqual(chronological(e),Array.from({length:660},(_,i)=>String(i)));
+ assert.ok(e.batches.every(b=>JSON.parse(b.text).messages.length===44));
+});
+test('tree format retains the selected branch',async()=>{
+ const tree={id:ID,current_node:'a',mapping:{a:{parent:null,message:msg('a')}}};
+ const e=env([tree]),r=await begin(e);
+ assert.equal(r.status,200);assert.equal(r.tree,true);
+ assert.deepEqual(JSON.parse(r.text),tree);
 });

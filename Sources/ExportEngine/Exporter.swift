@@ -52,6 +52,8 @@ public enum Exporter {
                     attachment.relativePath = "attachments/" + name
                     attachment.status = "included"
                 } catch is CancellationError { throw CancellationError() }
+                catch ExportFailure.invalidArchive { throw ExportFailure.invalidArchive }
+                catch ExportFailure.storageFailure { throw ExportFailure.storageFailure }
                 catch {
                     try? FileManager.default.removeItem(at: destination)
                     attachment.status = "unavailable"; missing += 1
@@ -99,16 +101,16 @@ public enum Exporter {
             guard Set(actual.map(\.path)) == Set(expectedFiles), actual.count == expectedFiles.count else { throw ExportFailure.storageFailure }
             for entry in actual {
                 try Task.checkCancellation()
-                // ZIPFoundation verifies CRC while extracting. Compare CRC and byte count with the input file.
+                // extract returns the computed CRC. Compare it explicitly to the entry.
                 let original = payload.appendingPathComponent(entry.path)
                 let size = try original.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? -1
                 guard size >= 0, UInt64(size) == entry.uncompressedSize else { throw ExportFailure.storageFailure }
                 var count = 0
-                _ = try verified.extract(entry) { chunk in
+                let crc = try verified.extract(entry) { chunk in
                     try Task.checkCancellation()
                     count += chunk.count
                 }
-                guard count == size else { throw ExportFailure.storageFailure }
+                guard count == size, crc == entry.checksum else { throw ExportFailure.storageFailure }
             }
         } else {
             try FileManager.default.moveItem(at: payload.appendingPathComponent(base + ".json"), to: output)

@@ -6,9 +6,10 @@ import ImageIO
 // Use the approved AI-and-dialogue artwork, not a second drawn symbol.
 // The artwork is kept outside the app target, so only the compiled icon ships.
 let size = 1024
-let source = URL(fileURLWithPath: "Design/AppIcon.jpg")
+let source = URL(fileURLWithPath: "Design/AppIcon.png")
 guard let decoder = CGImageSourceCreateWithURL(source as CFURL, nil),
       let image = CGImageSourceCreateImageAtIndex(decoder, 0, nil),
+      image.width == size, image.height == size,
       let space = CGColorSpace(name: CGColorSpace.sRGB),
       let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
                               bytesPerRow: size * 4, space: space,

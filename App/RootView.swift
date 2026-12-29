@@ -5,7 +5,7 @@ import UIKit
 
 struct RootView: View {
     @StateObject private var browser = BrowserSession()
-    @StateObject private var state = ExportState()
+    @State private var state = ExportState()
     @AppStorage("experimentalWeb") private var experimentalWeb = false
     @AppStorage("interfaceLanguage") private var interfaceLanguage = "zh-Hans"
     @State private var showImport = false
@@ -17,7 +17,9 @@ struct RootView: View {
     private enum Replacement { case web, local }
     @State private var replacement: Replacement = .web
     @State private var confirmReplace = false
-    @State private var newAfterDismiss = false
+    @State private var pendingSave: SaveRequest?
+    @State private var saveRequest: SaveRequest?
+    @State private var importAfterDismiss = false
     @State private var showEnableWeb = false
     @State private var confirmClear = false
     @State private var importError = false
@@ -27,41 +29,11 @@ struct RootView: View {
             BrowserView(session: browser)
                 .allowsHitTesting(!state.holdsBrowser)
                 .safeAreaInset(edge: .bottom) {
-                    VStack(spacing: 0) {
-                        if state.hasTask && !showExport {
-                            Button {
-                                showExport = true
-                                DebugJournal.shared.record(.taskRestored)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    if state.busy { ProgressView().controlSize(.small) }
-                                    else { Image(systemName: state.phase == .completed ? "checkmark.circle" : state.phase == .failed ? "exclamationmark.circle" : "doc.text") }
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(state.taskTitle).font(.subheadline.weight(.medium)).lineLimit(1)
-                                        Text(taskSummary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "chevron.up").font(.caption).foregroundStyle(.secondary)
-                                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
-                            }.buttonStyle(.plain)
-                            if state.busy, let fraction = state.pageFraction, state.phase == .reading {
-                                ProgressView(value: fraction).padding(.bottom, 6)
-                            }
-                            if !state.busy { Divider() }
-                        }
-                        if !state.busy {
-                            HStack {
-                                Button { requestNew(.local) } label: { Label(L10n.text("Import"), systemImage: "folder") }
-                                Spacer()
-                                Button { requestNew(.web) } label: {
-                                    Label(L10n.text(state.hasTask ? "New export" : "Export"), systemImage: "square.and.arrow.down")
-                                }.buttonStyle(.borderedProminent)
-                                .disabled(!browser.hasConversation)
-                            }.padding(.vertical, 8)
-                        }
-                    }.padding(.horizontal, 16).background(.bar)
+                    ExportDock(state: state, hasConversation: browser.hasConversation,
+                        start: { requestNew(.web) }, open: { showExport = true; DebugJournal.shared.record(.taskRestored) },
+                        importBackup: { requestNew(.local) })
                 }
-                .navigationTitle("GPTChatExporter")
+                .navigationTitle(browser.host)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarLeading) {
@@ -71,31 +43,59 @@ struct RootView: View {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Button { browser.reload() } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Reload").disabled(state.holdsBrowser)
                         Menu {
+                            Button("Import backup", systemImage: "folder") { requestNew(.local) }.disabled(!state.canReplace)
                             Button("Home", systemImage: "house") { browser.home() }.disabled(state.holdsBrowser)
                             Button("Settings", systemImage: "gear") { showSettings = true }.disabled(state.busy)
                             Button("Clear temporary data", systemImage: "trash") {
-                                if state.needsReplacementConfirmation { confirmClear = true } else { state.clear() }
+                                if state.needsReplacementConfirmation { confirmClear = true } else { clearTask() }
                             }.disabled(!state.canReplace)
                             #if DEBUG
                             Button("Export diagnostics", systemImage: "ladybug") {
                                 prepareDebugShare()
                             }
                             #endif
-                        } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("More")
+                        } label: { Image(systemName: "ellipsis") }.accessibilityLabel("More")
                     }
                 }
         }
         .fileImporter(isPresented: $showImport, allowedContentTypes: [.json, .zip]) { result in
             switch result {
-            case .success(let url): state.importFile(url); showExport = true
+            case .success(let url): browser.cancelCapture(); state.importFile(url)
             case .failure(let error): if (error as NSError).code != NSUserCancelledError { importError = true }
             }
         }
+        .onChange(of: state.phase) { _, phase in
+            if phase == .ready || phase == .completed || phase == .failed {
+                showExport = true
+            } else if phase.busy || phase == .cancelled {
+                showExport = false
+            }
+        }
+        .sensoryFeedback(.success, trigger: state.savedToFiles) { _, now in now }
         .sheet(isPresented: $showExport, onDismiss: {
-            if state.busy { DebugJournal.shared.record(.taskMinimized) }
-            if state.savedToFiles { state.clear() }
-            if newAfterDismiss { newAfterDismiss = false; requestNew(.web) }
-        }) { exportSheet }
+            if let pendingSave {
+                saveRequest = pendingSave
+                self.pendingSave = nil
+            } else if importAfterDismiss {
+                importAfterDismiss = false
+                requestNew(.local)
+            } else if state.savedToFiles { clearTask() }
+        }) {
+            ExportTaskView(state: state, onClose: { showExport = false }, onRetry: retry) { url in
+                state.saveInProgress = true
+                pendingSave = SaveRequest(url: url)
+                showExport = false
+            }
+        }
+        .sheet(item: $saveRequest, onDismiss: {
+            state.saveInProgress = false
+            if state.artifact != nil { showExport = true }
+        }) { request in
+            FileSavePicker(url: request.url) { saved in
+                if saved { state.markSaved() }
+                saveRequest = nil
+            }
+        }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 Form {
@@ -138,13 +138,17 @@ struct RootView: View {
             Button(L10n.text("Cancel"), role: .cancel) {}
         } message: { Text(L10n.text("Enable authorized web export in Settings, then reopen the conversation.")) }
         .alert(L10n.text("Discard unsaved result?"), isPresented: $confirmClear) {
-            Button(L10n.text("Clear temporary data"), role: .destructive) { state.clear() }
+            Button(L10n.text("Clear temporary data"), role: .destructive) { clearTask() }
             Button(L10n.text("Cancel"), role: .cancel) {}
         }
         .alert(L10n.text("Could not open the selected file."), isPresented: $importError) {
             Button(L10n.text("Done"), role: .cancel) {}
         }
         .environment(\.locale, Locale(identifier: interfaceLanguage))
+        .tint(ExportStyle.ink)
+        #if DEBUG && targetEnvironment(simulator)
+        .task { await SimulatorSmoke.startIfRequested(browser: browser, state: state) }
+        #endif
     }
 
     private func requestNew(_ kind: Replacement) {
@@ -159,7 +163,7 @@ struct RootView: View {
         case .local: showImport = true
         case .web:
             guard experimentalWeb && browser.hasConversation else { return }
-            state.startCurrent(browser); showExport = true
+            state.startCurrent(browser)
         }
     }
 
@@ -180,26 +184,23 @@ struct RootView: View {
         }
     }
 
-    private var taskSummary: String {
-        if state.savedToFiles { return L10n.text("Saved to Files") }
-        if state.phase == .reading { return pageSummary }
-        if state.phase == .completed, let result = state.artifact {
-            return L10n.text("Ready to save") + " · " + ByteCountFormatter.string(fromByteCount: result.byteCount, countStyle: .file)
-        }
-        return L10n.text(state.phase.label)
+    private func clearTask() {
+        browser.cancelCapture()
+        state.clear()
     }
 
-    private var pageSummary: String {
-        if let total = state.knownTotalPages, total >= state.pagesLoaded {
-            return String(format: L10n.text(state.totalIsExact ? "%lld / %lld pages" : "%lld / about %lld pages"), Int64(state.pagesLoaded), Int64(total))
+    private func retry() {
+        showExport = false
+        if !state.conversations.isEmpty {
+            state.run()
+        } else if !state.isWeb {
+            importAfterDismiss = true
+        } else if state.issue == .staleConversation || state.issue == .captureUnavailable {
+            clearTask()
+            browser.reload()
+        } else {
+            state.startCurrent(browser, retry: true)
         }
-        return String(format: L10n.text("%lld pages · total unknown"), Int64(state.pagesLoaded))
-    }
-
-    private var exportSheet: some View {
-        ExportTaskView(state: state, browser: browser, experimentalWeb: experimentalWeb,
-                       onClose: { showExport = false; if state.savedToFiles { state.clear() } },
-                       onNew: { newAfterDismiss = true; showExport = false })
     }
 }
 

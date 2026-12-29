@@ -79,7 +79,6 @@
 "%lld / about %lld pages" = "%lld / about %lld pages";
 "%lld pages · total unknown" = "%lld pages · total unknown";
 "Estimated progress" = "Estimated progress";
-"Total pages are not provided by the website." = "Total pages are not provided by the website.";
 "%lld / %lld files" = "%lld / %lld files";
 "Elapsed" = "Elapsed";
 "Stopped at" = "Stopped at";
@@ -87,10 +86,7 @@
 "File format" = "File format";
 "Web attachment bytes are not available in this version." = "Web attachment bytes are not available in this version.";
 "Start export" = "Start export";
-"Scan full history first" = "Scan full history first";
-"Scan reads history once, then reuses it when exporting." = "Scan reads history once, then reuses it when exporting.";
 "Check again" = "Check again";
-"Minimize" = "Minimize";
 "Cancelling…" = "Cancelling…";
 "rateLimited" = "The server has rate-limited requests. Retry later.";
 "requestTimeout" = "The page request timed out. Check the network and retry.";
@@ -102,8 +98,6 @@
 "Cancel" = "Cancel";
 "Source records" = "Source records";
 "Visible messages" = "Visible messages";
-"Preflight reads metadata only. History is fetched after confirmation." = "Preflight reads metadata only. History is fetched after confirmation.";
-"Keep this conversation open while reading history." = "Keep this conversation open while reading history.";
 "Visible transcript only; internal tool requests and results are excluded." = "Visible transcript only; internal tool requests and results are excluded.";
 "Advanced" = "Advanced";
 "File size" = "File size";
@@ -131,3 +125,13 @@
 "Rename file" = "Rename file";
 "File name" = "File name";
 "Unsupported visible records" = "Unsupported visible records";
+"Export current chat" = "Export current chat";
+"Import backup" = "Import backup";
+"Read %lld pages" = "Read %lld pages";
+"Export details" = "Export details";
+"Choose chats" = "Choose chats";
+"First and last messages" = "First and last messages";
+"Close" = "Close";
+"Attachment names only" = "Attachment names only";
+"invalidArchive" = "The archive failed its integrity check. Import the original backup again.";
+"staleConversation" = "The conversation changed. Wait for the reply to finish and reload before exporting.";

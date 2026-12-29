@@ -3,16 +3,20 @@ import WebKit
 import ConversationCore
 
 @MainActor
-final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
+final class BrowserSession: NSObject, ObservableObject, WebSource, WKNavigationDelegate, WKUIDelegate {
     let view: WKWebView
     @Published private(set) var canGoBack = false
     @Published private(set) var canGoForward = false
     @Published private(set) var hasConversation = false
     @Published private(set) var isLoading = false
+    @Published private(set) var host = "chatgpt.com"
     private var observation: NSKeyValueObservation?
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        #if DEBUG && targetEnvironment(simulator)
+        if SimulatorSmoke.enabled { SimulatorSmoke.install(config) }
+        #endif
         if UserDefaults.standard.bool(forKey: "experimentalWeb") { ConversationCapture.install(on: config.userContentController) }
         view = WKWebView(frame: .zero, configuration: config)
         super.init()
@@ -22,6 +26,9 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
         observation = view.observe(\.url, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.refreshState() }
         }
+        #if DEBUG && targetEnvironment(simulator)
+        if SimulatorSmoke.enabled { return }
+        #endif
         home()
     }
     func home() { if let url = URL(string: "https://chatgpt.com") { view.load(URLRequest(url: url)) } }
@@ -34,9 +41,13 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
         view.reload()
     }
     private func refreshState() {
-        canGoBack = view.canGoBack; canGoForward = view.canGoForward
-        isLoading = view.isLoading
-        hasConversation = currentID != nil
+        if canGoBack != view.canGoBack { canGoBack = view.canGoBack }
+        if canGoForward != view.canGoForward { canGoForward = view.canGoForward }
+        if isLoading != view.isLoading { isLoading = view.isLoading }
+        let available = currentID != nil
+        if hasConversation != available { hasConversation = available }
+        let domain = view.url?.host ?? ""
+        if host != domain { host = domain }
     }
     private var currentID: String? {
         guard let url = view.url, url.scheme == "https", url.host == "chatgpt.com" else { return nil }
@@ -60,14 +71,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
         view.evaluateJavaScript("window.__gptExporterCapture?.cancel()") { _, _ in }
     }
 
-    struct Preview: Sendable {
-        let id: String
-        let title: String
-        let initialRecords: Int
-        let totalPages: Int?
-        let exact: Bool
-    }
-    func previewCurrent() async throws -> Preview {
+    func previewCurrent() async throws -> WebPreview {
         guard let id = currentID else { throw ExportFailure.noConversation }
         guard UserDefaults.standard.bool(forKey: "experimentalWeb") else { throw ExportFailure.notAuthorized }
         for attempt in 0..<24 {
@@ -82,8 +86,9 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
             if status == 200 {
                 guard currentID == id else { throw ExportFailure.noConversation }
                 let title = (object["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? view.title ?? "ChatGPT"
-                return Preview(id: id, title: title, initialRecords: object["count"] as? Int ?? 0,
-                               totalPages: object["totalPages"] as? Int, exact: object["exact"] as? Bool ?? false)
+                guard let revision = object["revision"] as? Int else { throw ExportFailure.invalidResponse }
+                return WebPreview(id: id, title: title, initialRecords: object["count"] as? Int ?? 0,
+                               totalPages: object["totalPages"] as? Int, exact: object["exact"] as? Bool ?? false, revision: revision)
             }
             if status == 0 && attempt < 23 { try await Task.sleep(nanoseconds: 250_000_000); continue }
             throw Self.captureError(status)
@@ -96,6 +101,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
         case 404: return .captureUnavailable
         case 408: return .requestTimeout
         case 409: return .noConversation
+        case 412: return .staleConversation
         case 413: return .inputTooLarge
         case 206, 422: return .partialConversation
         case 429: return .rateLimited
@@ -105,52 +111,80 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
     }
 
-    func loadCurrent(expectedID: String, resume: Bool = false, onProgress: (Int, Int) -> Void = { _, _ in }) async throws -> Data {
-        guard let id = currentID, id == expectedID else { throw ExportFailure.noConversation }
+    func loadCurrent(_ preview: WebPreview, resume: Bool,
+                     onProgress: (Int, Int) -> Void, onFinishing: () -> Void) async throws -> SourceResult {
+        guard let id = currentID, id == preview.id else { throw ExportFailure.noConversation }
         guard UserDefaults.standard.bool(forKey: "experimentalWeb") else { throw ExportFailure.notAuthorized }
         DebugJournal.shared.record(.webRequested)
+        let assembler = WebPages(id: id)
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(240))
+        var lastRequest: ContinuousClock.Instant?
         var started = false
-        let deadline = Date().addingTimeInterval(240)
-        var waiting = 0
+        var cached = true
+        var worker: Task<Void, Error>?
+        defer { worker?.cancel() }
         do {
-            while Date() < deadline {
+            while clock.now < deadline {
                 try Task.checkCancellation()
+                if !cached, let previous = lastRequest {
+                    let delay = HistoryPacing.wait(after: previous.duration(to: clock.now))
+                    if delay > .zero { try await Task.sleep(for: delay) }
+                }
                 guard currentID == id else { throw ExportFailure.noConversation }
-                let pageStart = Date()
+                let pageStart = clock.now
+                if !cached { lastRequest = pageStart }
                 let result = try await view.callAsyncJavaScript(
                     """
-                    if (location.origin !== 'https://chatgpt.com') return {status: 403};
+                    if (location.origin !== 'https://chatgpt.com') return {status:403};
                     const capture = window.__gptExporterCapture;
-                    if (!capture) return {status: 0};
-                    return step ? await capture.step(id) : capture.start(id, resume);
-                    """, arguments: ["id": id, "step": started, "resume": resume], in: nil, contentWorld: .page)
+                    if (!capture) return {status:0};
+                    return step ? await capture.step(id) : capture.start(id, resume, revision);
+                    """, arguments: ["id": id, "step": started, "resume": resume, "revision": preview.revision],
+                    in: nil, contentWorld: .page)
                 try Task.checkCancellation()
-                guard let object = result as? [String: Any], let status = object["status"] as? Int else { throw ExportFailure.invalidResponse }
+                guard let object = result as? [String: Any], let status = object["status"] as? Int else {
+                    throw ExportFailure.invalidResponse
+                }
                 let pages = object["pages"] as? Int ?? 0
                 let count = object["count"] as? Int ?? 0
-                DebugJournal.shared.record(.webResponse, status: status, count: pages, elapsedMS: max(0, Int(Date().timeIntervalSince(pageStart) * 1000)))
-                if status == 200, let text = object["text"] as? String, let data = text.data(using: .utf8) {
-                    guard currentID == id else { throw ExportFailure.noConversation }
-                    onProgress(max(1, pages), count)
-                    return data
+                let elapsed = pageStart.duration(to: clock.now).components
+                DebugJournal.shared.record(.webResponse, status: status, count: pages,
+                    elapsedMS: Int(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000))
+                guard status == 206 || status == 200 else { throw Self.captureError(status) }
+                guard let text = object["text"] as? String, pages > 0,
+                      let tree = object["tree"] as? Bool else { throw ExportFailure.partialConversation }
+                // At most one parse overlaps the next WebKit read. A slow consumer
+                // applies back pressure instead of letting raw batches pile up.
+                if let previous = worker {
+                    try await withTaskCancellationHandler(operation: { try await previous.value }, onCancel: { previous.cancel() })
                 }
-                if status == 206 && pages > 0 {
-                    started = true
-                    onProgress(pages, count)
-                    // Keep the existing conservative pacing. Never parallelize dependent cursors.
-                    try await Task.sleep(nanoseconds: 250_000_000)
-                    continue
+                try Task.checkCancellation()
+                let last = status == 200
+                worker = Task {
+                    let t = clock.now
+                    try await assembler.append(text: text, page: pages, count: count, tree: tree, last: last)
+                    let d = t.duration(to: clock.now).components
+                    DebugJournal.shared.record(.pageDecoded, count: pages,
+                        elapsedMS: Int(d.seconds * 1000 + d.attoseconds / 1_000_000_000_000_000))
                 }
-                if status == 0 && !started && waiting < 40 {
-                    waiting += 1
-                    try await Task.sleep(nanoseconds: 250_000_000)
-                    continue
+                onProgress(pages, count)
+                if last, let final = worker {
+                    onFinishing()
+                    try await withTaskCancellationHandler(operation: { try await final.value }, onCancel: { final.cancel() })
+                    let source = try await assembler.finish()
+                    try Task.checkCancellation()
+                    let valid = try await view.callAsyncJavaScript(
+                        "return location.origin === 'https://chatgpt.com' && window.__gptExporterCapture?.valid(id, revision);",
+                        arguments: ["id": id, "revision": preview.revision], in: nil, contentWorld: .page)
+                    guard currentID == id, valid as? Bool == true else { throw ExportFailure.staleConversation }
+                    return source
                 }
-                throw Self.captureError(status)
+                started = true
+                cached = object["cached"] as? Bool ?? false
             }
             throw ExportFailure.partialConversation
         } catch {
-            // Only transient errors may leave a validated in-memory checkpoint.
             if Task.isCancelled || ![ExportFailure.requestTimeout, .serverUnavailable].contains(error as? ExportFailure ?? .invalidResponse) { cancelCapture() }
             throw error
         }

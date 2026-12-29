@@ -1,236 +1,236 @@
 import SwiftUI
 import ConversationCore
+import ExportEngine
 
-/// A task's presentation does not own or restart its asynchronous work.
 struct ExportTaskView: View {
-    @ObservedObject var state: ExportState
-    @ObservedObject var browser: BrowserSession
-    let experimentalWeb: Bool
+    @Bindable var state: ExportState
     let onClose: () -> Void
-    let onNew: () -> Void
-    @State private var search = ""
-    @State private var showPreview = false
+    let onRetry: () -> Void
+    let onSave: (URL) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showRename = false
     @State private var fileName = ""
-    @State private var saveRequest: SaveRequest?
-    @State private var saveError = false
-    @State private var confirmCancel = false
+    @State private var fileError = false
+    @State private var details = false
+    @State private var detent: PresentationDetent = .medium
 
-    private func t(_ key: String) -> String { L10n.text(key) }
-    private var pageSummary: String {
-        if let total = state.knownTotalPages, total >= state.pagesLoaded {
-            return String(format: t(state.totalIsExact ? "%lld / %lld pages" : "%lld / about %lld pages"),
-                          Int64(state.pagesLoaded), Int64(total))
-        }
-        return String(format: t("%lld pages · total unknown"), Int64(state.pagesLoaded))
+    private var compactResult: Bool {
+        guard state.phase == .completed, let result = state.artifact else { return false }
+        return !typeSize.isAccessibilitySize && result.missingAttachments == 0 && state.rejected == 0 &&
+            !state.selectedConversations.contains { ($0.unsupportedVisibleNodes ?? 0) > 0 }
     }
-    private var canStart: Bool {
-        !state.busy && ((state.isWeb && state.conversations.isEmpty && browser.hasConversation) || !state.selected.isEmpty)
-    }
-    private var isFinished: Bool { state.phase == .completed && state.artifact != nil }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    header
-                    if state.busy { progressSection }
-                    if state.phase == .failed || state.phase == .cancelled { failureSection }
-                    if state.phase == .ready, let notice = state.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-                    if !state.busy && !isFinished { configuration }
-                    if isFinished { resultSection }
-                }.padding(20)
+            Group {
+                if let result = state.artifact, state.phase == .completed {
+                    resultView(result)
+                } else if state.phase == .ready {
+                    LocalSelection(state: state)
+                } else if state.phase == .failed {
+                    failure
+                } else {
+                    ProgressView()
+                }
             }
-            .safeAreaInset(edge: .bottom) { actions.padding(.horizontal, 20).padding(.vertical, 12).background(.bar) }
-            .navigationTitle(t("Export"))
+            .navigationTitle(state.phase == .ready ? L10n.text("Choose chats") : "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button { onClose() } label: {
-                        Text(t(state.busy ? "Minimize" : "Done"))
-                    }.accessibilityLabel(t(state.busy ? "Minimize" : "Done"))
-                }
-            }
-        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-        .sheet(item: $saveRequest, onDismiss: { state.saveInProgress = false }) { request in
-            FileSavePicker(url: request.url) { saved in
-                if saved { state.markSaved() }
-                saveRequest = nil
-            }
-        }
-        .sheet(isPresented: $showPreview) {
-            TranscriptPreview(conversations: state.selectedConversations)
-        }
-        .alert(t("Rename file"), isPresented: $showRename) {
-            TextField(t("File name"), text: $fileName)
-            Button(t("Cancel"), role: .cancel) {}
-            Button(t("Done")) {
-                do { try state.renameArtifact(fileName) } catch { saveError = true }
-            }
-        }
-        .sensoryFeedback(.success, trigger: state.savedToFiles) { _, new in new }
-        .sensoryFeedback(.success, trigger: isFinished) { _, new in new }
-        .alert(t("Could not save the file."), isPresented: $saveError) {
-            Button(t("Done"), role: .cancel) {}
-        }
-        .confirmationDialog(t("Stop this task?"), isPresented: $confirmCancel, titleVisibility: .visible) {
-            Button(t("Cancel task"), role: .destructive) { state.cancel() }
-            Button(t("Continue task"), role: .cancel) {}
-        } message: { Text(t("Unread history will not be exported.")) }
-    }
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(state.taskTitle)
-                .font(.title3.weight(.semibold)).lineLimit(2)
-            Label(t(state.savedToFiles ? "Saved to Files" : state.cancelling ? "Cancelling…" : state.phase.label),
-                  systemImage: isFinished ? "checkmark.circle.fill" : state.phase == .failed ? "exclamationmark.circle" : "doc.text")
-                .font(.subheadline).foregroundStyle(isFinished ? Color.green : state.phase == .failed ? Color.red : Color.secondary)
-            if state.preview != nil {
-                HStack(alignment: .top, spacing: 16) {
-                    metric(t("History pages"), pageSummary)
-                    if state.conversations.isEmpty {
-                        metric(t("Source records"), String(state.recordsLoaded))
-                    } else {
-                        metric(t("Visible messages"), String(state.selectedMessages))
+                if state.phase == .completed {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            detent = .large
+                            details = true
+                        } label: { Image(systemName: "info.circle") }
+                            .accessibilityLabel(L10n.text("Export details"))
                     }
                 }
-            } else if !state.conversations.isEmpty {
-                HStack(spacing: 16) {
-                    metric(t("Conversations"), String(state.selected.count))
-                    metric(t("Visible messages"), String(state.selectedMessages))
+                ToolbarItem(placement: .cancellationAction) {
+                    // The close action leaves any unsaved file available in the dock.
+                    if state.phase != .completed {
+                        Button(L10n.text("Close"), action: onClose)
+                    }
+                }
+                if state.phase == .completed {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: onClose) { Image(systemName: "xmark") }
+                            .accessibilityLabel(L10n.text("Close"))
+                    }
                 }
             }
+            .navigationDestination(isPresented: $details) {
+                if let result = state.artifact { ExportDetails(state: state, result: result) }
+            }
+        }
+        .presentationDetents([.medium, .large], selection: $detent)
+        .onAppear { detent = (compactResult || (state.phase == .failed && !typeSize.isAccessibilitySize)) ? .medium : .large }
+        .presentationDragIndicator(.visible)
+        .alert(L10n.text("Rename file"), isPresented: $showRename) {
+            TextField(L10n.text("File name"), text: $fileName)
+            Button(L10n.text("Cancel"), role: .cancel) {}
+            Button(L10n.text("Done")) {
+                do { try state.renameArtifact(fileName) } catch { fileError = true }
+            }.disabled(fileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .alert(L10n.text("Could not save the file."), isPresented: $fileError) {
+            Button(L10n.text("Done"), role: .cancel) {}
+        }
+    }
 
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-    private func metric(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit()
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-    private var progressSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if state.phase == .reading, let fraction = state.pageFraction {
-                ProgressView(value: fraction)
-                if !state.totalIsExact { Text(t("Estimated progress")).font(.caption).foregroundStyle(.secondary) }
-            } else if state.phase == .writing && state.groupsTotal > 0 {
-                ProgressView(value: Double(state.groupsDone), total: Double(state.groupsTotal))
-            } else { ProgressView() }
-            if state.phase == .reading && state.knownTotalPages == nil {
-                Text(t("Total pages are not provided by the website.")).font(.footnote).foregroundStyle(.secondary)
-            }
-            HStack {
-                Text(t("Elapsed")).foregroundStyle(.secondary)
-                Spacer()
-                if let started = state.startedAt { Text(started, style: .timer).monospacedDigit() }
-            }.font(.caption)
-            if state.holdsBrowser { Text(t("Keep this conversation open while reading history.")).font(.footnote).foregroundStyle(.secondary) }
+    private func resultView(_ artifact: ExportArtifact) -> some View {
+        let url = artifact.url
+        let size = ByteCountFormatter.string(fromByteCount: artifact.byteCount, countStyle: .file)
+        let unsupported = state.selectedConversations.compactMap(\.unsupportedVisibleNodes).reduce(0,+)
+        return GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 10) {
+                    Spacer(minLength: 0)
+                    FileEmblem(format: url.pathExtension.uppercased())
+                    Button {
+                        fileName = url.deletingPathExtension().lastPathComponent
+                        showRename = true
+                    } label: {
+                        HStack(spacing: 7) {
+                            Text(url.lastPathComponent)
+                                .font(.title3.weight(.semibold)).lineLimit(3).truncationMode(.middle)
+                            Image(systemName: "pencil").font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityHint(L10n.text("Rename file"))
+                    .disabled(state.saveInProgress)
+                    Text(String(format: L10n.text("%lld messages"), Int64(artifact.messageCount)) + "  ·  " + size)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    if state.savedToFiles {
+                        Label(L10n.text("Saved to Files"), systemImage: "checkmark.circle.fill")
+                            .font(.subheadline.weight(.medium)).foregroundStyle(ExportStyle.ink)
+                    }
+                    if unsupported > 0 { warning("Unsupported visible records", count: unsupported) }
+                    if artifact.missingAttachments > 0 { warning("Unavailable attachments", count: artifact.missingAttachments) }
+                    if state.rejected > 0 { warning("Rejected conversations", count: state.rejected) }
+                    if state.isWeb, state.webAttachmentCount > 0 {
+                        warning("Attachment names only", count: state.webAttachmentCount)
+                    }
+                    Spacer(minLength: 6)
+                }.multilineTextAlignment(.center).padding(.horizontal, 24)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+            }.scrollBounceBehavior(.basedOnSize)
+        }
+        .safeAreaInset(edge: .bottom) {
+            HStack(spacing: 12) {
+                Button {
+                    guard FileManager.default.fileExists(atPath: url.path) else { fileError = true; return }
+                    onSave(url)
+                } label: {
+                    Label(L10n.text(state.savedToFiles ? "Save another copy" : "Save to Files"), systemImage: "folder")
+                        .frame(maxWidth: .infinity)
+                }.buttonStyle(ExportButtonStyle()).disabled(state.saveInProgress)
+                ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
+                    .buttonStyle(ExportButtonStyle(primary: false)).accessibilityLabel(L10n.text("Share"))
+            }.frame(maxWidth: 500).padding(.horizontal, 22).padding(.top, 12).padding(.bottom, 14)
         }
     }
-    private var failureSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let failed = state.failedStage { LabeledContent(t("Stopped at"), value: t(failed.label)) }
-            if let notice = state.notice { Text(notice).font(.footnote) }
-        }.foregroundStyle(state.phase == .failed ? Color.red : Color.secondary)
+
+    private func warning(_ label: String, count: Int) -> some View {
+        Label(L10n.text(label) + " · " + String(count), systemImage: "exclamationmark.triangle")
+            .font(.footnote.weight(.medium))
     }
-    private var configuration: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if state.preview == nil && state.conversations.isEmpty {
-                Text(t(experimentalWeb ? "Open a conversation on the website, or import an official archive." : "Import an official archive, or enable authorized web export in Settings.")).font(.footnote).foregroundStyle(.secondary)
-                if !state.isWeb && experimentalWeb && browser.hasConversation { Button(t("Check again")) { state.startCurrent(browser) } }
-            }
-            if state.conversations.count > 1 {
-                TextField(t("Search titles"), text: $search).textFieldStyle(.roundedBorder)
-                Button(t(state.selected.count == state.conversations.count ? "Deselect all" : "Select all")) {
-                    state.selected = state.selected.count == state.conversations.count ? [] : Set(state.conversations.map(\.id))
+
+    private var failure: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                Image(systemName: "exclamationmark.circle").font(.largeTitle).foregroundStyle(.secondary)
+                Text(L10n.text("Task failed")).font(.title2.bold())
+                Text(state.notice ?? L10n.text("Operation could not be completed."))
+                    .font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                if state.issue != .rateLimited && state.issue != .notAuthorized {
+                    Button(action: onRetry) {
+                        Text(L10n.text(recoveryTitle)).frame(maxWidth: .infinity)
+                    }.buttonStyle(ExportButtonStyle()).padding(.top, 6)
                 }
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    ForEach(state.conversations.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { chat in
-                        Toggle(isOn: Binding(get: { state.selected.contains(chat.id) }, set: { value in
-                            if value { state.selected.insert(chat.id) } else { state.selected.remove(chat.id) }
-                        })) { Text(chat.title).lineLimit(2) }
-                    }
-                }
+            }.padding(24).frame(maxWidth: 480)
+        }
+    }
+
+    private var recoveryTitle: String {
+        if !state.isWeb && state.conversations.isEmpty { return "Import backup" }
+        return state.issue == .staleConversation || state.issue == .captureUnavailable ? "Reload" : "Retry"
+    }
+}
+
+private struct ExportDetails: View {
+    let state: ExportState
+    let result: ExportArtifact
+    var body: some View {
+        List {
+            Section {
+                LabeledContent(L10n.text("File format"), value: result.url.pathExtension.uppercased())
+                LabeledContent(L10n.text("Conversations"), value: String(result.conversationCount))
+                if state.isWeb { LabeledContent(L10n.text("History pages"), value: String(state.pagesLoaded)) }
+                LabeledContent(L10n.text("Visible messages"), value: String(result.messageCount))
+                LabeledContent(L10n.text("Excluded source records"), value: String(state.omittedRecords))
+                LabeledContent(L10n.text("Export duration"), value: String(format: "%.1f s", state.elapsed))
+            } footer: {
+                Text(L10n.text("Visible transcript only; internal tool requests and results are excluded."))
             }
-            if canStart {
-                Divider()
-                LabeledContent(t("File format"), value: state.isWeb || (state.options.categories.isEmpty && (state.selected.count <= 1 || state.options.merge)) ? "JSON" : "ZIP")
-                Text(t("Visible transcript only; internal tool requests and results are excluded.")).font(.footnote).foregroundStyle(.secondary)
-                if state.isWeb {
-                    Text(t("Web attachment bytes are not available in this version.")).font(.footnote).foregroundStyle(.secondary)
-                } else {
-                    DisclosureGroup(t("Include attachments")) {
+            NavigationLink(L10n.text("First and last messages")) {
+                TranscriptPreview(conversations: state.selectedConversations)
+            }
+        }.navigationTitle(L10n.text("Export details")).navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct LocalSelection: View {
+    @Bindable var state: ExportState
+    @State private var search = ""
+    private var visible: [Conversation] {
+        search.isEmpty ? state.conversations : state.conversations.filter { $0.title.localizedCaseInsensitiveContains(search) }
+    }
+    var body: some View {
+        let chats = visible
+        let ids = Set(chats.map(\.id))
+        let all = ids.isSubset(of: state.selected)
+        List {
+            if let notice = state.notice { Text(notice).foregroundStyle(.secondary) }
+            Section {
+                if state.hasLocalArchive {
+                    DisclosureGroup(L10n.text("Include attachments")) {
                         ForEach(Attachment.Category.allCases, id: \.self) { category in
-                            Toggle(t(category == .uploaded ? "Uploaded files" : category == .generated ? "Generated files" : "Images and media"),
+                            Toggle(L10n.text(category == .uploaded ? "Uploaded files" : category == .generated ? "Generated files" : "Images and media"),
                                 isOn: Binding(get: { state.options.categories.contains(category) }, set: { value in
                                     if value { state.options.categories.insert(category) } else { state.options.categories.remove(category) }
                                 }))
                         }
-                        }
-                    if state.conversations.count > 1 { Toggle(t("Merge selected chats"), isOn: $state.options.merge) }
-                }
-
-            }
-        }
-    }
-    @ViewBuilder private var resultSection: some View {
-        if let result = state.artifact {
-            VStack(alignment: .leading, spacing: 12) {
-                Divider()
-                LabeledContent(t("File size"), value: ByteCountFormatter.string(fromByteCount: result.byteCount, countStyle: .file))
-                LabeledContent(t("Visible messages"), value: String(result.messageCount))
-                LabeledContent(t("Excluded source records"), value: String(state.omittedRecords))
-                let unsupported = state.selectedConversations.compactMap(\.unsupportedVisibleNodes).reduce(0, +)
-                if unsupported > 0 { LabeledContent(t("Unsupported visible records"), value: String(unsupported)).foregroundStyle(.orange) }
-                if state.rejected > 0 { LabeledContent(t("Rejected conversations"), value: String(state.rejected)) }
-                if result.missingAttachments > 0 { LabeledContent(t("Unavailable attachments"), value: String(result.missingAttachments)) }
-                LabeledContent(t("Export duration"), value: String(format: "%.1f s", state.elapsed))
-                Button {
-                    fileName = result.url.deletingPathExtension().lastPathComponent
-                    showRename = true
-                } label: {
-                    HStack {
-                        Text(result.url.lastPathComponent).font(.footnote).lineLimit(2)
-                        Spacer()
-                        Image(systemName: "pencil")
                     }
-                }.disabled(state.saveInProgress)
-                Button(t("Preview transcript")) { showPreview = true }
+                }
+                if state.conversations.count > 1 { Toggle(L10n.text("Merge selected chats"), isOn: $state.options.merge) }
             }
-        }
-    }
-    @ViewBuilder private var actions: some View {
-        if state.busy {
-            HStack {
-                Button(t("Cancel task"), role: .destructive) { confirmCancel = true }.buttonStyle(.bordered).disabled(state.cancelling)
-                Spacer()
-                Button(t("Minimize")) { onClose() }.buttonStyle(.borderedProminent)
+            Section {
+                ForEach(chats) { chat in
+                    Button {
+                        if !state.selected.insert(chat.id).inserted { state.selected.remove(chat.id) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: state.selected.contains(chat.id) ? "checkmark.circle.fill" : "circle")
+                                .font(.title3).foregroundStyle(state.selected.contains(chat.id) ? ExportStyle.ink : Color.secondary)
+                            Text(chat.title).lineLimit(2).foregroundStyle(.primary)
+                        }.frame(minHeight: 44).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityAddTraits(state.selected.contains(chat.id) ? .isSelected : [])
+                }
+            } header: {
+                if !chats.isEmpty {
+                    Button(L10n.text(all ? "Deselect all" : "Select all")) {
+                        if all { state.selected.subtract(ids) } else { state.selected.formUnion(ids) }
+                    }.frame(minHeight: 44)
+                }
             }
-        } else if let result = state.artifact, isFinished {
-            VStack(spacing: 8) {
-                Button {
-                    guard FileManager.default.fileExists(atPath: result.url.path) else { saveError = true; return }
-                    state.saveInProgress = true
-                    saveRequest = SaveRequest(url: result.url)
-                } label: {
-                    Label(t(state.savedToFiles ? "Save another copy" : "Save to Files"), systemImage: "folder")
-                        .frame(maxWidth: .infinity)
-                }.buttonStyle(.borderedProminent).controlSize(.large)
-                HStack {
-                    ShareLink(item: result.url) { Label(t("Share"), systemImage: "square.and.arrow.up") }
-                    Spacer()
-                    if experimentalWeb && browser.hasConversation { Button(t("New export"), action: onNew) }
-                }.font(.subheadline)
-            }
-        } else if canStart {
-            Button {
-                if state.isWeb && state.conversations.isEmpty { state.startCurrent(browser, retry: true) }
-                else { state.run() }
-            } label: {
-                Text(t(state.phase == .failed || state.phase == .cancelled ? "Retry" : "Start export")).frame(maxWidth: .infinity)
-            }.buttonStyle(.borderedProminent).controlSize(.large)
-        } else {
-            Button(t("Done"), action: onClose).frame(maxWidth: .infinity)
+        }.searchable(text: $search, prompt: Text(L10n.text("Search titles")))
+        .safeAreaInset(edge: .bottom) {
+            Button { state.run() } label: {
+                let format = state.options.categories.isEmpty && (state.selected.count <= 1 || state.options.merge) ? "JSON" : "ZIP"
+                Text(String(format: L10n.text("Export selected (%lld)"), Int64(state.selected.count)) + " · " + format)
+                    .frame(maxWidth: .infinity)
+            }.buttonStyle(ExportButtonStyle()).disabled(state.selected.isEmpty)
+                .frame(maxWidth: 500).padding(16).frame(maxWidth: .infinity).background(.bar)
         }
     }
 }

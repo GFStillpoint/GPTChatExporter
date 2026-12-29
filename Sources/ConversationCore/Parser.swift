@@ -37,13 +37,20 @@ public enum ConversationParser {
     }
 
     public static func parseRecord(_ record: [String: Any]) throws -> Conversation {
+        try parseRecord(record, allowEmptyPage: false)
+    }
+
+    static func parseRecord(_ record: [String: Any], allowEmptyPage: Bool) throws -> Conversation {
         let id = record["id"] as? String ?? record["conversation_id"] as? String ?? UUID().uuidString
         let title = record["title"] as? String ?? "Conversation"
         var messages = [Message](); var skipped = 0; var unsupported = 0; var warnings = [String]()
+        // Mixed text and unrecognized parts can still yield a visible message.
         func append(_ raw: [String: Any], fallbackID: String) {
             let role = (raw["author"] as? [String: Any])?["role"] as? String ?? raw["role"] as? String ?? ""
-            if let parsed = parseMessage(raw, fallbackID: fallbackID) {
+            var unknownPart = false
+            if let parsed = parseMessage(raw, fallbackID: fallbackID, unknownPart: &unknownPart) {
                 messages.append(parsed)
+                if unknownPart { unsupported += 1 }
             } else {
                 skipped += 1
                 if MessageVisibility.isVisible(raw, role: role) {
@@ -79,10 +86,10 @@ public enum ConversationParser {
             }
             for (index, raw) in array.enumerated() {
                 try Task.checkCancellation()
-                append(raw["message"] as? [String: Any] ?? raw, fallbackID: "message-\(index)")
+                append(raw["message"] as? [String: Any] ?? raw, fallbackID: raw["id"] as? String ?? "message-\(index)")
             }
         } else { throw ExportFailure.unsupportedFormat }
-        guard !messages.isEmpty else { throw ExportFailure.noMessages }
+        guard allowEmptyPage || !messages.isEmpty else { throw ExportFailure.noMessages }
         if skipped > 0 { warnings.append("Non-visible, tool, unsupported, or empty records were excluded from the transcript.") }
         return Conversation(id: id, title: title,
             createdAt: number(record["create_time"]), updatedAt: number(record["update_time"]),
@@ -93,7 +100,7 @@ public enum ConversationParser {
         guard let n = value as? NSNumber, n.doubleValue.isFinite else { return nil }
         return n.doubleValue
     }
-    private static func parseMessage(_ raw: [String: Any], fallbackID: String) -> Message? {
+    private static func parseMessage(_ raw: [String: Any], fallbackID: String, unknownPart: inout Bool) -> Message? {
         let author = raw["author"] as? [String: Any]
         guard let role = author?["role"] as? String ?? raw["role"] as? String,
               MessageVisibility.isVisible(raw, role: role) else { return nil }
@@ -113,6 +120,7 @@ public enum ConversationParser {
                     else if let name = obj["name"] as? String ?? obj["filename"] as? String {
                         attachments.append(Attachment(id: mid + "-media-\(index)", filename: name, category: .media))
                     } else {
+                        unknownPart = true
                         pieces.append("[Unsupported visible content]")
                     }
                 }

@@ -1,10 +1,12 @@
-import SwiftUI
+import Observation
+import Foundation
 import ConversationCore
 import ArchiveSource
 import ExportEngine
 
 @MainActor
-final class ExportState: ObservableObject {
+@Observable
+final class ExportState {
     enum Phase: String {
         case idle, checking, ready, reading, importing, parsing, writing, packaging, completed, failed, cancelled
         var busy: Bool { [.checking, .reading, .importing, .parsing, .writing, .packaging].contains(self) }
@@ -24,31 +26,33 @@ final class ExportState: ObservableObject {
             }
         }
     }
-    @Published private(set) var phase: Phase = .idle
-    @Published private(set) var failedStage: Phase?
-    @Published private(set) var preview: BrowserSession.Preview?
-    @Published private(set) var conversations: [Conversation] = []
-    @Published var selected = Set<String>()
-    @Published var options = ExportOptions()
-    @Published private(set) var artifact: ExportArtifact?
-    @Published private(set) var savedToFiles = false
-    @Published var saveInProgress = false
-    @Published var notice: String?
-    @Published private(set) var rejected = 0
-    @Published private(set) var pagesLoaded = 0
-    @Published private(set) var recordsLoaded = 0
-    @Published private(set) var actualPages: Int?
-    @Published private(set) var groupsDone = 0
-    @Published private(set) var groupsTotal = 0
-    @Published private(set) var startedAt: Date?
-    @Published private(set) var finishedAt: Date?
-    @Published private(set) var webTask = false
-    @Published private(set) var holdsBrowser = false
-    @Published private(set) var cancelling = false
+    private(set) var phase: Phase = .idle
+    private(set) var failedStage: Phase?
+    private(set) var preview: WebPreview?
+    private(set) var conversations: [Conversation] = []
+    var selected = Set<String>()
+    var options = ExportOptions()
+    private(set) var artifact: ExportArtifact?
+    private(set) var savedToFiles = false
+    var saveInProgress = false
+    var notice: String?
+    private(set) var rejected = 0
+    private(set) var pagesLoaded = 0
+    private(set) var recordsLoaded = 0
+    private(set) var actualPages: Int?
+    private(set) var groupsDone = 0
+    private(set) var groupsTotal = 0
+    private(set) var startedAt: Date?
+    private(set) var finishedAt: Date?
+    private(set) var webTask = false
+    private(set) var holdsBrowser = false
+    private(set) var cancelling = false
     private var sourceURL: URL?
     private var task: Task<Void, Never>?
     private var localCopy: URL?
-    private weak var activeBrowser: BrowserSession?
+    @ObservationIgnored private weak var activeBrowser: (any WebSource)?
+    @ObservationIgnored private var generation = 0
+    private(set) var issue: ExportFailure?
     var busy: Bool { phase.busy }
     var hasTask: Bool { phase != .idle }
     var needsReplacementConfirmation: Bool { artifact != nil && !savedToFiles }
@@ -59,6 +63,13 @@ final class ExportState: ObservableObject {
     var selectedConversations: [Conversation] { conversations.filter { selected.contains($0.id) } }
     var omittedRecords: Int { conversations.filter { selected.contains($0.id) }.reduce(0) { $0 + $1.omittedNodes } }
     var selectedMessages: Int { conversations.filter { selected.contains($0.id) }.reduce(0) { $0 + $1.messages.count } }
+    var hasLocalArchive: Bool { sourceURL?.pathExtension.lowercased() == "zip" }
+    var webAttachmentCount: Int {
+        guard isWeb else { return 0 }
+        return conversations.reduce(0) { total, chat in
+            total + chat.messages.reduce(0) { $0 + $1.attachments.count }
+        }
+    }
     var knownTotalPages: Int? { actualPages ?? preview?.totalPages }
     var totalIsExact: Bool { actualPages != nil || preview?.exact == true }
     var pageFraction: Double? {
@@ -70,7 +81,9 @@ final class ExportState: ObservableObject {
         guard busy, !cancelling else { return }
         cancelling = true; task?.cancel(); activeBrowser?.cancelCapture()
     }
-    private func begin(_ phase: Phase, browser: BrowserSession? = nil) {
+    private func begin(_ phase: Phase, browser: (any WebSource)? = nil) {
+        generation += 1
+        issue = nil
         self.phase = phase; notice = nil; failedStage = nil; startedAt = Date(); finishedAt = nil; cancelling = false
         holdsBrowser = browser != nil; activeBrowser = browser
     }
@@ -79,6 +92,7 @@ final class ExportState: ObservableObject {
     }
     private func fail(_ error: Error, prefix: String) {
         failedStage = phase
+        issue = error as? ExportFailure
         if error is CancellationError || Task.isCancelled {
             notice = L10n.text("Cancelled"); phase = .cancelled
             DebugJournal.shared.record(.cancelled)
@@ -90,9 +104,9 @@ final class ExportState: ObservableObject {
 
     // A single task owns preflight, retrieval, parsing and export. The web
     // preview is internal metadata, not a separate user action.
-    func startCurrent(_ session: BrowserSession, retry: Bool = false) {
+    func startCurrent(_ session: any WebSource, retry: Bool = false) {
         guard canReplace else { return }
-        let retained = retry ? preview : nil
+        let retained = retry ? preview?.id : nil
         if !retry { clear(); session.cancelCapture() }
         webTask = true
         options.categories = []
@@ -101,30 +115,27 @@ final class ExportState: ObservableObject {
         task = Task {
             defer { finish() }
             do {
-                let value: BrowserSession.Preview
-                if let retained { value = retained }
-                else { value = try await session.previewCurrent() }
+                let value = try await session.previewCurrent()
                 try Task.checkCancellation()
+                if let retained, retained != value.id { throw ExportFailure.noConversation }
                 preview = value
-                if !retry || pagesLoaded == 0 {
-                    recordsLoaded = value.initialRecords; pagesLoaded = 1
-                    actualPages = value.exact ? value.totalPages : nil
-                }
+                recordsLoaded = value.initialRecords; pagesLoaded = 1
+                actualPages = value.exact ? value.totalPages : nil
                 DebugJournal.shared.record(.preflight, count: value.totalPages)
                 phase = .reading
                 let networkStart = Date()
-                let data = try await session.loadCurrent(expectedID: value.id, resume: retry) { [weak self] pages, count in
+                var parseStart = networkStart
+                let result = try await session.loadCurrent(value, resume: retry) { [weak self] pages, count in
                     self?.pagesLoaded = pages; self?.recordsLoaded = count
+                } onFinishing: {
+                    DebugJournal.shared.record(.readCompleted, count: self.pagesLoaded, elapsedMS: Self.ms(since: networkStart))
+                    self.actualPages = self.pagesLoaded
+                    self.phase = .parsing
+                    parseStart = Date()
+                    DebugJournal.shared.record(.parsingStarted, count: self.recordsLoaded)
                 }
-                DebugJournal.shared.record(.readCompleted, count: pagesLoaded, elapsedMS: Self.ms(since: networkStart))
                 try Task.checkCancellation()
-                actualPages = pagesLoaded; holdsBrowser = false; activeBrowser = nil
-                phase = .parsing
-                let parseStart = Date()
-                DebugJournal.shared.record(.parsingStarted, count: recordsLoaded)
-                let worker = Task.detached(priority: .userInitiated) { try ConversationParser.parse(data) }
-                let result = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
-                try Task.checkCancellation()
+                holdsBrowser = false; activeBrowser = nil
                 set(result, source: nil)
                 DebugJournal.shared.record(.filterCompleted, count: omittedRecords, elapsedMS: Self.ms(since: parseStart))
                 try await writeFiles(options: opts)
@@ -144,7 +155,7 @@ final class ExportState: ObservableObject {
     }
     func importFile(_ url: URL) {
         guard !busy else { return }
-        clear(); begin(.importing)
+        clear(); options = ExportOptions(); begin(.importing)
         DebugJournal.shared.record(.importStarted)
         task = Task {
             defer { finish() }
@@ -189,13 +200,12 @@ final class ExportState: ObservableObject {
         artifact = nil; savedToFiles = false; phase = .writing; groupsDone = 0; groupsTotal = opts.merge ? 1 : values.count
         DebugJournal.shared.record(.exportStarted, count: values.count)
         DebugJournal.shared.record(.writingStarted)
-        let resolver: AttachmentResolver?
-        if let source = sourceURL {
-            resolver = { attachment, destination in try ArchiveAttachmentResolver.extract(attachment: attachment, from: source, to: destination) }
-        } else { resolver = nil }
+        let source = sourceURL
+        let current = generation
         let report: @Sendable (Int, Int) -> Void = { [weak self] done, total in
             Task { @MainActor in
-                guard let self, self.phase == .writing || self.phase == .packaging else { return }
+                guard let self, self.generation == current, self.phase == .writing || self.phase == .packaging else { return }
+                guard done >= self.groupsDone else { return }
                 self.groupsDone = done; self.groupsTotal = total
                 if done == total && self.phase != .packaging {
                     self.phase = .packaging
@@ -205,7 +215,14 @@ final class ExportState: ObservableObject {
         }
         let writeStart = Date()
         let worker = Task.detached(priority: .userInitiated) {
-            try Exporter.make(conversations: values, options: opts, resolver: resolver, progress: report)
+            let resolver: AttachmentResolver?
+            if let source, !opts.categories.isEmpty, source.pathExtension.lowercased() == "zip" {
+                let index = try ArchiveAttachmentIndex(source: source)
+                await DebugJournal.shared.record(.archiveIndexed, elapsedMS: max(0, Int(Date().timeIntervalSince(writeStart)*1000)))
+                resolver = { attachment, destination in try index.extract(attachment, to: destination) }
+            } else { resolver = nil }
+            try Task.checkCancellation()
+            return try Exporter.make(conversations: values, options: opts, resolver: resolver, progress: report)
         }
         let result = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
         if Task.isCancelled {
@@ -213,6 +230,7 @@ final class ExportState: ObservableObject {
             throw CancellationError()
         }
         artifact = result; phase = .completed
+        DebugJournal.shared.record(.packagingCompleted, count: groupsTotal)
         DebugJournal.shared.record(.exportCompleted, count: result.messageCount, elapsedMS: Self.ms(since: writeStart))
     }
     func renameArtifact(_ name: String) throws {
@@ -231,7 +249,7 @@ final class ExportState: ObservableObject {
         if let artifact { try? FileManager.default.removeItem(at: artifact.url.deletingLastPathComponent()) }
         localCopy = nil; sourceURL = nil; artifact = nil; savedToFiles = false; conversations = []; selected = []; rejected = 0
         preview = nil; pagesLoaded = 0; recordsLoaded = 0; actualPages = nil; groupsDone = 0; groupsTotal = 0
-        startedAt = nil; finishedAt = nil; webTask = false; notice = nil; failedStage = nil; phase = .idle
+        issue = nil; startedAt = nil; finishedAt = nil; webTask = false; notice = nil; failedStage = nil; phase = .idle
     }
     private static func message(_ error: Error) -> String {
         if let failure = error as? ExportFailure { return L10n.text(failure.rawValue) }
