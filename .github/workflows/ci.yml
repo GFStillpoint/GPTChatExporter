@@ -16,16 +16,7 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
-          # Pin the universal release to avoid a Homebrew source build on Intel hosts.
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 2 --max-time 90 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.artifactbundle.zip -o xcodegen.zip
-          echo "ff0f326038509375ba0406181d6c3c395250c0a451e0a4cf4e7f918a6ee27529  xcodegen.zip" | shasum -a 256 -c -
-          unzip -q xcodegen.zip -d generator
-          generator=$(find "$RUNNER_TEMP/generator" -type f -path '*/bin/xcodegen' -print -quit)
-          test -n "$generator"
-          chmod +x "$generator"
-          "$generator" --help >/dev/null
-          dirname "$generator" >> "$GITHUB_PATH"
+          bash Scripts/setup-generator.sh
       - name: Test web pagination adapter
         run: node --test Tests/WebAdapter/pagination.test.cjs
       - name: Test packages
@@ -42,14 +33,6 @@ jobs:
           cp -R build/Build/Products/Debug-iphoneos/GPTChatExporter.app build/Payload/
           cd build
           zip -qry GPTChatExporter-unsigned-debug.ipa Payload
-      - name: Validate offline export in iOS Simulator
-        run: bash Scripts/check-simulator.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: simulator-screens
-          path: screens/
-          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: success()
         with:
@@ -62,8 +45,42 @@ jobs:
           path: build-log.txt
           if-no-files-found: ignore
 
+  simulator:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      SIM_IOS: iOS-18-6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start iOS Simulator
+        timeout-minutes: 3
+        run: bash Scripts/check-simulator.sh boot
+      - name: Prepare simulator build
+        run: bash Scripts/setup-generator.sh
+      - name: Compile SwiftUI for Simulator
+        run: |
+          swift Scripts/generate-app-icon.swift
+          xcodegen generate
+          bash Scripts/check-simulator.sh build
+      - name: Install and launch with isolated demo data
+        timeout-minutes: 5
+        run: bash Scripts/check-simulator.sh install
+      - name: Capture the browser and reading states
+        timeout-minutes: 3
+        run: bash Scripts/check-simulator.sh exercise
+      - name: Check 660 messages, light, dark and large text
+        timeout-minutes: 3
+        run: bash Scripts/check-simulator.sh verify
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-screens
+          path: screens/
+          if-no-files-found: ignore
+
   publish-preview:
-    needs: build
+    needs: [build, simulator]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
