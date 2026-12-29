@@ -52,6 +52,7 @@ final class ExportState {
     private var localCopy: URL?
     @ObservationIgnored private weak var activeBrowser: (any WebSource)?
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var packagingAt: Date?
     private(set) var issue: ExportFailure?
     var busy: Bool { phase.busy }
     var hasTask: Bool { phase != .idle }
@@ -118,10 +119,10 @@ final class ExportState {
                 let value = try await session.previewCurrent()
                 try Task.checkCancellation()
                 if let retained, retained != value.id { throw ExportFailure.noConversation }
+                DebugJournal.shared.record(.preflight, count: value.totalPages, elapsedMS: Self.ms(since: startedAt ?? Date()))
                 preview = value
                 recordsLoaded = value.initialRecords; pagesLoaded = 1
                 actualPages = value.exact ? value.totalPages : nil
-                DebugJournal.shared.record(.preflight, count: value.totalPages)
                 phase = .reading
                 let networkStart = Date()
                 var parseStart = networkStart
@@ -154,7 +155,7 @@ final class ExportState {
         notice = rejected > 0 ? String(format: L10n.text("%lld conversation records could not be parsed."), Int64(rejected)) : nil
     }
     func importFile(_ url: URL) {
-        guard !busy else { return }
+        guard canReplace else { return }
         clear(); options = ExportOptions(); begin(.importing)
         DebugJournal.shared.record(.importStarted)
         task = Task {
@@ -202,6 +203,8 @@ final class ExportState {
         DebugJournal.shared.record(.writingStarted)
         let source = sourceURL
         let current = generation
+        let writeStart = Date()
+        packagingAt = nil
         let report: @Sendable (Int, Int) -> Void = { [weak self] done, total in
             Task { @MainActor in
                 guard let self, self.generation == current, self.phase == .writing || self.phase == .packaging else { return }
@@ -209,11 +212,11 @@ final class ExportState {
                 self.groupsDone = done; self.groupsTotal = total
                 if done == total && self.phase != .packaging {
                     self.phase = .packaging
-                    DebugJournal.shared.record(.packagingStarted)
+                    self.packagingAt = Date()
+                    DebugJournal.shared.record(.packagingStarted, elapsedMS: Self.ms(since: writeStart))
                 }
             }
         }
-        let writeStart = Date()
         let worker = Task.detached(priority: .userInitiated) {
             let resolver: AttachmentResolver?
             if let source, !opts.categories.isEmpty, source.pathExtension.lowercased() == "zip" {
@@ -230,7 +233,9 @@ final class ExportState {
             throw CancellationError()
         }
         artifact = result; phase = .completed
-        DebugJournal.shared.record(.packagingCompleted, count: groupsTotal)
+        if let packagingAt {
+            DebugJournal.shared.record(.packagingCompleted, count: groupsTotal, elapsedMS: Self.ms(since: packagingAt))
+        }
         DebugJournal.shared.record(.exportCompleted, count: result.messageCount, elapsedMS: Self.ms(since: writeStart))
     }
     func renameArtifact(_ name: String) throws {

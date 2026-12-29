@@ -19,20 +19,18 @@ public struct LocalArchiveSource: ConversationSource {
         }.sorted { $0.path.compare($1.path, options: .numeric) == .orderedAscending }
         guard !entries.isEmpty else { throw ExportFailure.archiveMissing }
         var all = [Conversation](); var rejected = 0
-        var remaining = ConversationParser.maxInput
         for entry in entries {
             try Task.checkCancellation()
-            guard entry.uncompressedSize <= UInt64(remaining) else { throw ExportFailure.inputTooLarge }
+            guard entry.uncompressedSize <= UInt64(ConversationParser.maxInput) else { throw ExportFailure.inputTooLarge }
             var data = Data()
             let crc = try archive.extract(entry) { chunk in
                 try Task.checkCancellation()
-                guard data.count + chunk.count <= remaining else { throw ExportFailure.inputTooLarge }
+                guard data.count + chunk.count <= ConversationParser.maxInput else { throw ExportFailure.inputTooLarge }
                 data.append(chunk)
             }
             guard UInt64(data.count) == entry.uncompressedSize, crc == entry.checksum else {
                 throw ExportFailure.invalidArchive
             }
-            remaining -= data.count
             let result = try ConversationParser.parse(data)
             all.append(contentsOf: result.conversations); rejected += result.rejectedCount
         }

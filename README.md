@@ -1,25 +1,25 @@
 # GPTChatExporter
 
-Native, local-first iOS conversation export utility. Development preview (0.2.0); no signed binary is supplied. Download the unsigned Debug IPA from [GitHub Releases](https://github.com/GFStillpoint/GPTChatExporter/releases).
+A native iPhone and iPad utility for saving a visible ChatGPT conversation as JSON. Version 0.3.0 is an [unsigned development preview](https://github.com/GFStillpoint/GPTChatExporter/releases). Sign the IPA before installing it. Version 0.2.0 remains available.
 
-## Use
-- Open ChatGPT in the embedded WebKit browser. Authentication is managed by the website.
-- Import an official ChatGPT data export (ZIP or conversations JSON), or compatible JSON; select conversations, choose attachment options, export to Files or share.
-- Experimental current-conversation export is disabled by default. Enable only if you have authorization for programmatic extraction under applicable service terms. After refreshing the conversation, the web source uses a request context already established by normal website navigation, and retrieves earlier pages sequentially when the export is explicitly started. The request context stays in the page; it is never logged, persisted, or transferred to the native app. No login bypass or independent token acquisition. It stops on permission, rate-limit, schema, size, cursor, or timeout errors. Simplified Chinese is the default app interface; English is available in Settings.
-- Debug builds include **Export diagnostics** in the menu. Diagnostic JSON contains only enumerated events, status codes and counts, never URLs, conversation text, titles, identifiers, cookies, tokens or raw errors.
+## Export a conversation
 
-- Tap Export to run internal preflight, history retrieval and file generation as one task. Minimize within the app; then save or share. Explicit retry after a transient timeout or 5xx can resume validated pages while the original browser session remains unchanged (up to two minutes). No automatic network retries. Other errors restart or stop.
+1. Sign in through the embedded website. Web export is off by default. In Settings, enable it only for authorized use under the applicable service terms.
+2. Open the conversation and let any active reply finish. Tap **Export current chat**. The bottom bar shows progress and lets you cancel. Keep the current page open while history is read.
+3. Tap the file name to rename it, use **Save to Files**, or share the file. The information button shows counts, elapsed time, and a short first/last message excerpt. Closing the result keeps an unsaved file accessible from the bottom bar. Confirmed saves clear when you close the result.
 
-- The default visible transcript excludes internal tool calls and tool output. Legacy exports are cleaned using a conservative connector-envelope signature; visible final replies and user code are kept. JSON is compact; results report file size. The app icon uses the approved monochrome AI-and-dialogue artwork in Design/AppIcon.jpg, converted to an opaque 1024 px PNG during build. The development artwork source is a reduced-resolution copy.
+The app uses the page's existing same-origin request context for a read-only sequence of earlier pages. It stops on authorization or rate-limit responses. A changed snapshot or a detected in-progress reply can require a refresh. Data already loaded in the page can be reused on an explicit retry within two minutes after a timeout or server error. No background downloads or automatic retries. Sign-in, private endpoint compatibility and performance depend on the website and network.
 
-- The task sheet can expand from medium to large, and the browser toolbar shows one task entry while busy. Save to Files uses the native document picker; sharing is separate. Successful saves are acknowledged, and only unsaved artifacts require replacement confirmation.
+## Import a local archive
 
-- Preview first/last messages, rename the generated file, inspect elapsed time, and save using the native document picker. Release versions are read from project.yml and published only after CI validation.
+Use the folder button or **Import backup** in the menu. Select an official ZIP or a supported JSON file. Choose chats, enable merging if desired, and select available attachment categories for ZIP sources. An archive is indexed once for the export. Only exact exporter-relative paths and unambiguous file names are eligible. Missing files and unsupported content are reported separately. The current implementation reads up to 200 MiB per conversation JSON file and up to 500 MiB per attachment.
 
-## Build
-iOS 17+, Xcode, XcodeGen. Run `swift Scripts/generate-app-icon.swift` and `xcodegen generate` then build the GPTChatExporter scheme. `swift test` tests the platform-neutral packages. GitHub Actions builds an unsigned Debug IPA; it must be signed before device installation. The workflow also runs unit tests.
+The visible transcript deliberately excludes hidden system content, tool traffic and private reasoning. Archived branches outside the current path are excluded. A website export includes known attachment names only. This tool does not keep a conversation library or back up an entire account.
 
-## Preview limitations
-Live login and endpoint compatibility require real-device testing; private endpoints are not public supported APIs. Official archive import is independent. Live export does not enumerate the account or fetch attachment bytes. For local archive attachments, only exact exporter-relative paths or unambiguous filename matches are included; missing assets are explicitly recorded. The preview exports standard JSON and optional ZIP; raw JSON, project enumeration, resumable downloads, split files and advanced legacy formats are not implemented yet. A JSON export is not a complete account backup, and hidden reasoning/system messages are deliberately excluded.
+## Build and verify
 
-No analytics, backend, third-party model or persistent conversation library. User-selected iCloud storage is controlled by iOS. See Docs/Architecture.md and Docs/Privacy.md.
+Requires iOS 17+, Xcode, XcodeGen and the packages in Package.swift. Run `swift Scripts/generate-app-icon.swift` and `xcodegen generate`, then build the GPTChatExporter scheme. The original 1024 px artwork is in Design/AppIcon.png.
+
+Run `swift test` and `node --test Tests/WebAdapter/pagination.test.cjs`. On a macOS runner with an iPhone Simulator, `bash Scripts/check-simulator.sh` runs a synthetic 15-page offline export, verifies all 660 message IDs after saving the JSON, and captures screenshots. The offline driver is excluded from device builds. Only successful pushes to main can publish a new version. Checksums accompany releases.
+
+Diagnostics are opt-in and local to Debug builds. See [privacy](Docs/Privacy.md) and [architecture](Docs/Architecture.md).

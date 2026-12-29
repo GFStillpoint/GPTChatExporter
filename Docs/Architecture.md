@@ -23,3 +23,13 @@ Upstream research: https://github.com/pionxzh/chatgpt-exporter (data tree vocabu
 0.1.7: separates native document saving from sharing, records save completion without logging paths, uses a compact task entry and expandable task sheet, and protects unsaved artifacts against replacement. The approved icon is unchanged. GitHub CI publishes a versioned unsigned Debug prerelease only after tests and build succeed.
 
 0.2.0: single task lifecycle for web export, no user-facing preflight/scan. Page accumulation is chunk-based; network remains cursor-sequential with existing pacing. A transient-error checkpoint is held only in the current page, expires after two minutes, and requires explicit retry. Release validation checks full JSON model equality and ZIP entry inventory/CRC. Local preview/rename and millisecond diagnostics are separate from the browser. Unsupported visible message types are counted without exporting opaque private data. No real user fixtures. Network pipeline parallelism and web attachment support remain deferred.
+
+### 0.3.0
+
+The browser exposes a WebSource interface. ExportState owns task lifecycle using Observation. A compact dock stays below the browser while work is running. The result panel separates file actions from optional details. A document picker replaces the panel and returns to it on dismissal.
+
+A fresh detail request invalidates the previous snapshot immediately, even for the same chat. The job binds to the observed revision. The adapter rejects conflicting duplicates and out-of-order overlap, allowing only a contiguous suffix/prefix match or a disjoint cursor-linked page. Before writing, the app rechecks the revision and conversation identity. The web adapter can only validate signals available in the page.
+
+Only newly accepted rows cross the WebKit bridge for each page. WebPages processes a batch on its actor while the next read is in flight. The app holds at most one pending decode plus the newly returned batch. No final all-history JSON is assembled in JavaScript. The page retains chunks until the task finishes or its existing short retry window expires. History request starts are spaced by at least 250 ms. The parser preserves order and permits intermediate pages with no visible messages.
+
+The attachment index uses a single synchronized Archive handle. Input and output verify decoded lengths and returned CRC values against stored entries. Filename sorting is numeric. Debug timings separate page reads, page parsing, final filtering and packaging. A synthetic integration run checks the website adapter, Swift parser and written JSON on iOS Simulator.

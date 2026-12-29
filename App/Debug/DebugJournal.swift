@@ -40,7 +40,7 @@ final class DebugJournal {
         #endif
     }
     func export() throws -> URL {
-        let report = Report(schemaVersion: 3,
+        let report = Report(schemaVersion: 4,
                             appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
                             buildNumber: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
                             osMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion, events: events)

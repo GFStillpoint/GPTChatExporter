@@ -16,7 +16,7 @@ struct ExportTaskView: View {
 
     private var compactResult: Bool {
         guard state.phase == .completed, let result = state.artifact else { return false }
-        return !typeSize.isAccessibilitySize && result.missingAttachments == 0 && state.rejected == 0 &&
+        return !typeSize.isAccessibilitySize && state.webAttachmentCount == 0 && result.missingAttachments == 0 && state.rejected == 0 &&
             !state.selectedConversations.contains { ($0.unsupportedVisibleNodes ?? 0) > 0 }
     }
 
@@ -191,6 +191,7 @@ private struct LocalSelection: View {
         let all = ids.isSubset(of: state.selected)
         List {
             if let notice = state.notice { Text(notice).foregroundStyle(.secondary) }
+            if chats.isEmpty { ContentUnavailableView.search(text: search) }
             Section {
                 if state.hasLocalArchive {
                     DisclosureGroup(L10n.text("Include attachments")) {
@@ -207,7 +208,8 @@ private struct LocalSelection: View {
             Section {
                 ForEach(chats) { chat in
                     Button {
-                        if !state.selected.insert(chat.id).inserted { state.selected.remove(chat.id) }
+                        if state.selected.contains(chat.id) { state.selected.remove(chat.id) }
+                        else { state.selected.insert(chat.id) }
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: state.selected.contains(chat.id) ? "checkmark.circle.fill" : "circle")

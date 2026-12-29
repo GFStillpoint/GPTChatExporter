@@ -6,14 +6,14 @@ struct TranscriptPreview: View {
     let conversations: [Conversation]
     var body: some View {
         List {
-                ForEach(conversations) { chat in
-                    Section(chat.title) {
-                        LabeledContent(L10n.text("Visible messages"), value: String(chat.messages.count))
-                        if let first = chat.messages.first { snippet(first, label: "First message") }
-                        if let last = chat.messages.last, last.id != chat.messages.first?.id { snippet(last, label: "Last message") }
-                    }
+            ForEach(conversations) { chat in
+                Section(chat.title) {
+                    LabeledContent(L10n.text("Visible messages"), value: String(chat.messages.count))
+                    if let first = chat.messages.first { snippet(first, label: "First message") }
+                    if let last = chat.messages.last, last.id != chat.messages.first?.id { snippet(last, label: "Last message") }
                 }
             }
+        }
         .navigationTitle(L10n.text("First and last messages"))
         .navigationBarTitleDisplayMode(.inline)
     }
